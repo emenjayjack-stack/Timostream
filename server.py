@@ -3041,13 +3041,14 @@ def find_best_working_stream(
     season: int | None = None,
     episode: int | None = None,
     strict_1080: bool = False,
+    prefer_light: bool = False,
 ) -> dict[str, Any]:
     """
     Fast race-to-first-verified stream resolver.
     Supports movies AND exact series season/episode matching (skipping batch zips).
-    Cached 10 minutes per (url, season, episode, only_1080, strict_1080).
+    Cached 10 minutes per (url, season, episode, only_1080, strict_1080, prefer_light).
     """
-    ck = f"play_best:{url}:{1 if only_1080 else 0}:{1 if strict_1080 else 0}:s{season or 0}e{episode or 0}"
+    ck = f"play_best:{url}:{1 if only_1080 else 0}:{1 if strict_1080 else 0}:{1 if prefer_light else 0}:s{season or 0}e{episode or 0}"
     cached = cache.get(ck)
     if cached is not None:
         return cached
@@ -3208,6 +3209,11 @@ def find_best_working_stream(
                         season_miss = 0 if (not is_ep_query or (sm2 and int(sm2.group(1)) == season)) else 1
                         ep_hit = 0 if (is_ep_query and re.search(rf"\b(?:episode|ep|e)\s*0*{episode}\b", nm, re.I)) else 1
                         gb = s.get("sizeGb")
+                        if prefer_light:
+                            # iOS: strictly smallest valid 1080p GB first (>= 0.35 GB)
+                            valid_gb = 0.0 if (isinstance(gb, (int, float)) and gb >= 0.35) else 1.0
+                            size_val = float(gb) if isinstance(gb, (int, float)) and gb > 0 else 99.0
+                            return (season_miss, ep_hit, valid_gb, int(size_val * 100))
                         has_good_size = isinstance(gb, (int, float)) and 0.3 <= gb <= 3.5
                         size_val = float(gb) if isinstance(gb, (int, float)) and gb > 0 else 99.0
                         return (season_miss, ep_hit, 0.0 if has_good_size else 1.0, int(size_val * 100))
@@ -3233,11 +3239,16 @@ def find_best_working_stream(
                     found.append(hit)
                     hit_gb = (int(hit.get("contentLengthBytes") or 0)) / (1024.0 ** 3)
                     is_r2 = "r2." in (hit.get("host") or "")
-                    # Instant return for a light/mid (<= 3.5 GB) R2 link for faster Safari startup
-                    if is_r2 and 0.4 <= hit_gb <= 3.5:
+                    if prefer_light:
+                        # iOS: stop right away only for a super-light playable 1080p link (<= 1.8 GB);
+                        # otherwise wait briefly so a smaller playable 1080p link can beat a larger one.
+                        if 0.35 <= hit_gb <= 1.8:
+                            break
+                        wait_more = 2.5 if hit_gb <= 3.0 else 4.0
+                    elif is_r2 and 0.4 <= hit_gb <= 3.5:
+                        # PC: instant return for a light/mid (<= 3.5 GB) R2 link
                         break
-                    # Wait briefly so lighter R2 links can still win without stalling startup
-                    if not is_r2:
+                    elif not is_r2:
                         wait_more = 1.5
                     else:
                         wait_more = 0.6 if (0.4 <= hit_gb <= 4.5) else 2.5
@@ -3281,12 +3292,16 @@ def find_best_working_stream(
                 finally:
                     ex.shutdown(wait=False, cancel_futures=True)
 
-    # H.264 first (best iOS Safari support), then lightest verified 1080p (smallest GB >= 400 MB)
     def _lightest_key(c: dict[str, Any]) -> tuple[int, int, float, int, int]:
         sb = int(c.get("contentLengthBytes") or -1)
         gb = (sb / (1024.0 ** 3)) if sb > 0 else 99.0
-        bucket = 0 if 0.4 <= gb <= 3.2 else (1 if gb <= 5.0 else 2)
         not_r2 = 0 if ("r2." in (c.get("host") or "")) else 1
+        if prefer_light:
+            # iOS: smallest playable 1080p file size first (ignore codec penalty since VLC plays all)
+            invalid = 0 if gb >= 0.35 else 1
+            return (invalid, 0, gb, not_r2, int(c.get("latencyMs", 9999)))
+        # PC: unchanged H.264-first ranking
+        bucket = 0 if 0.4 <= gb <= 3.2 else (1 if gb <= 5.0 else 2)
         return (_codec_rank(c), bucket, gb, not_r2, int(c.get("latencyMs", 9999)))
 
     found.sort(key=_lightest_key)
@@ -3295,7 +3310,7 @@ def find_best_working_stream(
     # try the remaining qualities UNLESS strict_1080=True (e.g. South Movies 1080p-only tab).
     if not found and only_1080 and not strict_1080:
         try:
-            alt = find_best_working_stream(url, site_id=site_id, only_1080=False, season=season, episode=episode, strict_1080=False)
+            alt = find_best_working_stream(url, site_id=site_id, only_1080=False, season=season, episode=episode, strict_1080=False, prefer_light=prefer_light)
             if alt.get("stream"):
                 found = alt.get("streams") or []
                 if not title:
@@ -3318,6 +3333,7 @@ def resolve_batch_working(
     servers: list[dict[str, Any]],
     only_1080: bool = True,
     max_check: int = 10,
+    prefer_light: bool = False,
 ) -> dict[str, Any]:
     """Resolves candidate mirrors in parallel and returns ONLY verified working streams."""
     candidates: list[dict[str, Any]] = []
@@ -3343,8 +3359,11 @@ def resolve_batch_working(
         h = host_of(str(s.get("url") or ""))
         size_gb = s.get("sizeGb")
         gb_val = float(size_gb) if isinstance(size_gb, (int, float)) and size_gb > 0 else 99.0
-        size_bucket = 0 if 0.5 <= gb_val <= 3.5 else (1 if gb_val <= 5.5 else 2)
         host_pen = 0 if ("greenmotors" in h or "mdrive" in h or "graph." in h or "hubcloud" in h or "fast-dl" in h) else 1
+        if prefer_light:
+            invalid = 0 if gb_val >= 0.35 else 1
+            return (invalid, gb_val, host_pen)
+        size_bucket = 0 if 0.5 <= gb_val <= 3.5 else (1 if gb_val <= 5.5 else 2)
         return (size_bucket, gb_val, host_pen)
 
     candidates.sort(key=prio)
@@ -3395,8 +3414,11 @@ def resolve_batch_working(
     def auto_play_rank(c: dict[str, Any]) -> tuple[int, int, float, int, int]:
         sb = int(c.get("contentLengthBytes") or -1)
         gb = (sb / (1024.0 ** 3)) if sb > 0 else 99.0
-        bucket = 0 if 0.4 <= gb <= 3.2 else (1 if gb <= 5.0 else 2)
         not_r2 = 0 if ("r2." in (c.get("host") or "")) else 1
+        if prefer_light:
+            invalid = 0 if gb >= 0.35 else 1
+            return (invalid, 0, gb, not_r2, int(c.get("latencyMs", 9999)))
+        bucket = 0 if 0.4 <= gb <= 3.2 else (1 if gb <= 5.0 else 2)
         return (_codec_rank(c), bucket, gb, not_r2, int(c.get("latencyMs", 9999)))
 
     found.sort(key=auto_play_rank)
@@ -3564,6 +3586,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                 body = self._read_json_body() or {}
                 servers = body.get("servers") or []
                 only_1080 = bool(body.get("only1080", True))
+                prefer_light = bool(body.get("preferLight", False))
                 max_check = max(1, min(14, int(body.get("maxCheck", 10))))
                 nm_servers = [
                     s for s in servers
@@ -3578,7 +3601,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                         st["isVerifiedVideo"] = True
                         nm_streams.append(st)
                     base = (
-                        resolve_batch_working(other_servers, only_1080=only_1080, max_check=max_check)
+                        resolve_batch_working(other_servers, only_1080=only_1080, max_check=max_check, prefer_light=prefer_light)
                         if other_servers
                         else {"streams": [], "checkedCount": 0, "totalCandidates": 0, "skippedChallenge": 0}
                     )
@@ -3586,7 +3609,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                     base["checkedCount"] = int(base.get("checkedCount") or 0) + len(nm_streams)
                     base["totalCandidates"] = int(base.get("totalCandidates") or 0) + len(nm_streams)
                     return self._send_json(base)
-                return self._send_json(resolve_batch_working(servers, only_1080=only_1080, max_check=max_check))
+                return self._send_json(resolve_batch_working(servers, only_1080=only_1080, max_check=max_check, prefer_light=prefer_light))
             except Exception as e:
                 return self._send_json({"error": str(e)}, 400)
 
@@ -3799,6 +3822,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
             site_id = (qs.get("site") or [""])[0].strip()
             only_1080 = (qs.get("only1080") or ["1"])[0] != "0"
             strict_1080 = (qs.get("strict1080") or ["0"])[0] == "1"
+            prefer_light = (qs.get("preferLight") or ["0"])[0] == "1"
             if strict_1080:
                 only_1080 = True
             try:
@@ -3813,7 +3837,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                     return self._send_json(
                         netmirror_play_best(url, only_1080=only_1080, season=season_num, episode=ep_num)
                     )
-                return self._send_json(find_best_working_stream(url, site_id, only_1080=only_1080, season=season_num, episode=ep_num, strict_1080=strict_1080))
+                return self._send_json(find_best_working_stream(url, site_id, only_1080=only_1080, season=season_num, episode=ep_num, strict_1080=strict_1080, prefer_light=prefer_light))
             except Exception as e:
                 return self._send_json({"error": str(e)}, 502)
 

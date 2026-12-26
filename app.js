@@ -3,7 +3,7 @@
   const STORAGE_PROGRESS = "timostream_web_progress_v1";
   const STORAGE_FILTER = "timostream_web_filter_v1";
   const STORAGE_QUALITY_MODE = "timostream_web_quality_mode_v1"; // "1080_only" | "max_1080" | "all"
-  const STORAGE_PLAYER_MODE = "timostream_web_player_mode_v2";
+  const STORAGE_PLAYER_MODE = "timostream_web_player_mode_v3";
   const STORAGE_AUTOPLAY = "timostream_web_autoplay_v1";
   const STORAGE_SOURCE = "timostream_web_source_v1";
 
@@ -51,7 +51,7 @@
     langFilter: localStorage.getItem(STORAGE_FILTER) || "all",
     genreFilter: "All",
     qualityMode: localStorage.getItem(STORAGE_QUALITY_MODE) || "1080_only",
-    defaultPlayer: localStorage.getItem(STORAGE_PLAYER_MODE) || "browser",
+    defaultPlayer: localStorage.getItem(STORAGE_PLAYER_MODE) || (IS_MOBILE_DEVICE ? "vlc" : "browser"),
     autoPlayClick: localStorage.getItem(STORAGE_AUTOPLAY) !== "0",
     playRequestId: 0,
     selectedItem: null,
@@ -713,7 +713,7 @@
         clearTimeout(card._warmTimer);
         const strict = isSouthItem(item) || state.catalogTab === "south";
         card._warmTimer = setTimeout(() => {
-          fetch(`/api/play-best?url=${encodeURIComponent(item.url)}&site=${encodeURIComponent(item.siteId || "")}&only1080=1${strict ? "&strict1080=1" : ""}`).catch(() => {});
+          fetch(`/api/play-best?url=${encodeURIComponent(item.url)}&site=${encodeURIComponent(item.siteId || "")}&only1080=1${strict ? "&strict1080=1" : ""}${IS_IOS_SAFARI ? "&preferLight=1" : ""}`).catch(() => {});
         }, 650);
       }
     };
@@ -1523,6 +1523,7 @@
         season: String(season),
         episode: String(episode)
       });
+      if (IS_IOS_SAFARI) qs.set("preferLight", "1");
       const fast = await apiJson(`/api/play-best?${qs.toString()}`);
       if (reqId !== state.playRequestId || $("playerModal").hidden) return;
       const working = (fast.streams && fast.streams.length) ? fast.streams : (fast.stream ? [fast.stream] : []);
@@ -1609,7 +1610,7 @@
       const strict1080 = isSouthItem(item) || state.catalogTab === "south";
       const only1080Flag = strict1080 || state.qualityMode !== "all" ? "1" : "0";
       const fast = await apiJson(
-        `/api/play-best?url=${encodeURIComponent(item.url)}&site=${encodeURIComponent(item.siteId || "")}&only1080=${only1080Flag}&strict1080=${strict1080 ? "1" : "0"}`
+        `/api/play-best?url=${encodeURIComponent(item.url)}&site=${encodeURIComponent(item.siteId || "")}&only1080=${only1080Flag}&strict1080=${strict1080 ? "1" : "0"}${IS_IOS_SAFARI ? "&preferLight=1" : ""}`
       );
       if (reqId !== state.playRequestId || $("playerModal").hidden) return;
 
@@ -1784,7 +1785,7 @@
         const batchRes = await apiJson("/api/resolve-batch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ servers: allServers, only1080: true, maxCheck: 12 })
+          body: JSON.stringify({ servers: allServers, only1080: true, maxCheck: 12, preferLight: IS_IOS_SAFARI })
         });
         const working = batchRes.streams || [];
         list.innerHTML = "";
