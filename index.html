@@ -13,9 +13,9 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <meta name="mobile-web-app-capable" content="yes" />
   <title>TimoStream Web</title>
-  <link rel="stylesheet" href="./styles.css?v=20261226-links6" />
+  <link rel="stylesheet" href="./styles.css?v=20261226-m3u7" />
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js" defer></script>
-  <script src="./app.js?v=20261226-links6" defer></script>
+  <script src="./app.js?v=20261226-m3u7" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -227,6 +227,7 @@
           <span>All 1080p Working Links</span>
           <button type="button" class="btn btn-ghost btn-sm" id="loadAll1080Btn">Scan All</button>
         </div>
+        <button type="button" class="btn btn-vlc btn-sm" id="openVlcPlaylistBtn" style="width:100%;" hidden>Open All in VLC (Playlist)</button>
         <div class="settings-links-status" id="all1080Status">Open Settings to load all working 1080p links.</div>
         <div class="settings-links-list" id="all1080List"></div>
       </div>

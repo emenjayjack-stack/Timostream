@@ -333,25 +333,58 @@
     return h === "localhost" || h === "127.0.0.1" || h === "::1";
   }
 
-  async function launchVlc(stream, title) {
+  async function createVlcPlaylistUrl(title, streams, firstStream = null) {
+    if (!state.apiReady || !Array.isArray(streams) || !streams.length) return "";
+    const ordered = [];
+    const seen = new Set();
+    const pushOne = (s) => {
+      if (!s || !s.url || !/^https?:\/\//i.test(s.url) || seen.has(s.url)) return;
+      seen.add(s.url);
+      ordered.push(s);
+    };
+    if (firstStream) pushOne(firstStream);
+    streams.forEach(pushOne);
+    if (!ordered.length) return "";
+    try {
+      const res = await apiJson("/api/vlc-playlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: title || "TimoStream", streams: ordered })
+      });
+      if (res && res.ok && res.url) return absUrl(res.url);
+    } catch {}
+    return "";
+  }
+
+  async function launchVlc(stream, title, allStreams = null) {
     if (!stream || !stream.url) return false;
-    // On this Windows PC, launch desktop VLC directly (with HTTP Referer + title!)
+    const pool = Array.isArray(allStreams) && allStreams.length > 1 ? allStreams : null;
+    let targetUrl = stream.url;
+    let useRef = stream.referer || "";
+    if (pool) {
+      const m3uUrl = await createVlcPlaylistUrl(title, pool, stream);
+      if (m3uUrl) {
+        targetUrl = m3uUrl;
+        useRef = "";
+      }
+    }
+    // On this Windows PC, launch desktop VLC directly (with playlist or HTTP Referer + title!)
     if (state.apiReady && state.vlcAvailable && isLocalhostClient()) {
       try {
         await apiJson("/api/open-vlc", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            url: stream.url,
-            referer: stream.referer || "",
+            url: targetUrl,
+            referer: useRef,
             title: title || ""
           })
         });
         return true;
       } catch {}
     }
-    // On iPhone / iPad / remote devices, open VLC app via x-callback deep link
-    window.location.href = vlcDeepLink(stream.url);
+    // On iPhone / iPad / remote devices, open VLC app via x-callback deep link (playlist lets you switch servers inside VLC!)
+    window.location.href = vlcDeepLink(targetUrl);
     return true;
   }
 
@@ -1628,7 +1661,7 @@
       setStreamProgress(45, `Stream found · ${fast.stream?.host || fast.stream?.source || ""} · opening player`, "Link found — starting stream…");
       if (state.defaultPlayer === "vlc") {
         stopStreamTimer();
-        const ok = await launchVlc(working[0], item.title);
+        const ok = await launchVlc(working[0], item.title, working.length > 1 ? working : null);
         $("playerSub").textContent = `${working[0].source} · 1080p · Opened in VLC (${fast.elapsedMs || 0}ms)`;
         showBadge(ok ? "Opened in VLC!" : "Use Open in VLC button");
         setTimeout(() => {
@@ -1810,6 +1843,15 @@
         list.appendChild(note);
 
         if (working.length) {
+          if (working.length > 1) {
+            const vlcPlBtn = document.createElement("button");
+            vlcPlBtn.type = "button";
+            vlcPlBtn.className = "btn btn-vlc btn-sm";
+            vlcPlBtn.style.marginBottom = "10px";
+            vlcPlBtn.textContent = `Open All ${working.length} Links in VLC (Playlist)`;
+            vlcPlBtn.onclick = () => launchVlc(working[0], data.title || item.title, working);
+            list.appendChild(vlcPlBtn);
+          }
           const cardsWrap = document.createElement("div");
           cardsWrap.className = "stream-list";
           cardsWrap.style.marginTop = "0";
@@ -2127,9 +2169,15 @@
   function renderSettings1080List() {
     const listEl = $("all1080List");
     const stEl = $("all1080Status");
+    const plBtn = $("openVlcPlaylistBtn");
     if (!listEl || !stEl) return;
     listEl.innerHTML = "";
     const streams = state.activeStreams || [];
+    if (plBtn) {
+      plBtn.hidden = streams.length < 2;
+      plBtn.textContent = `Open All ${streams.length} in VLC (Playlist)`;
+      plBtn.onclick = () => launchVlc(streams[state.selectedStreamIdx] || streams[0], state.selectedItem?.title || "TimoStream", streams);
+    }
     if (!streams.length) {
       stEl.textContent = state.all1080Loading ? "Scanning all servers for working 1080p links…" : "No verified 1080p links loaded yet.";
       return;

@@ -2967,6 +2967,49 @@ FFMPEG_BIN = _find_ffmpeg()
 SKIP_CHALLENGE_HOSTS = ("vgmlinks.",)
 _active_ffmpeg_lock = threading.Lock()
 _active_ffmpeg_procs: set[subprocess.Popen] = set()
+_vlc_playlists_lock = threading.Lock()
+_vlc_playlists: dict[str, tuple[float, str]] = {}
+
+
+def _build_m3u_playlist(title: str, streams: list[dict[str, Any]]) -> str:
+    """Builds a clean #EXTM3U playlist so users can switch 1080p server links right inside VLC."""
+    def _clean(s: Any) -> str:
+        return re.sub(r"[\r\n]+", " ", str(s or "")).strip()
+
+    safe_title = _clean(title) or "TimoStream"
+    lines = ["#EXTM3U"]
+    for idx, st in enumerate(streams[:24]):
+        u = sanitize_url(str(st.get("url") or ""))
+        if not u or not u.startswith(("http://", "https://")):
+            continue
+        src = _clean(st.get("source") or st.get("host") or f"Server {idx + 1}")
+        qual = _clean(st.get("quality") or "1080p")
+        sz = _clean(st.get("sizeLabel") or "")
+        codec = _clean(st.get("codecHint") or "").upper()
+        parts = [p for p in (src, qual, sz, codec) if p]
+        label = f"{safe_title} — {' · '.join(parts)}" if parts else f"{safe_title} — Link {idx + 1}"
+        lines.append(f"#EXTINF:-1,{label}")
+        ref = _clean(st.get("referer") or "")
+        if ref and ref.startswith(("http://", "https://")) and "r2." not in host_of(u):
+            lines.append(f"#EXTVLCOPT:http-referrer={ref}")
+        lines.append(u)
+    return "\n".join(lines) + "\n"
+
+
+def _store_vlc_playlist(title: str, streams: list[dict[str, Any]]) -> str:
+    import secrets
+    now = time.time()
+    pid = secrets.token_hex(8)
+    m3u_text = _build_m3u_playlist(title, streams)
+    with _vlc_playlists_lock:
+        expired = [k for k, (exp, _) in _vlc_playlists.items() if exp < now]
+        for k in expired:
+            _vlc_playlists.pop(k, None)
+        while len(_vlc_playlists) >= 80:
+            oldest = min(_vlc_playlists.items(), key=lambda kv: kv[1][0])[0]
+            _vlc_playlists.pop(oldest, None)
+        _vlc_playlists[pid] = (now + 1800, m3u_text)
+    return pid
 
 
 def _parse_ffmpeg_duration(text: str) -> float:
@@ -3693,6 +3736,22 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
             except Exception as e:
                 return self._send_json({"error": str(e)}, 400)
 
+        if parsed.path == "/api/vlc-playlist":
+            try:
+                body = self._read_json_body() or {}
+                title = str(body.get("title") or "TimoStream").strip()
+                streams = body.get("streams") or []
+                valid = [
+                    s for s in streams
+                    if isinstance(s, dict) and str(s.get("url") or "").startswith(("http://", "https://"))
+                ]
+                if not valid:
+                    return self._send_json({"error": "No valid stream URLs provided"}, 400)
+                pid = _store_vlc_playlist(title, valid)
+                return self._send_json({"ok": True, "id": pid, "url": f"/api/playlist/{pid}.m3u", "count": len(valid)})
+            except Exception as e:
+                return self._send_json({"error": str(e)}, 400)
+
         if parsed.path == "/api/open-vlc":
             # Only allow loopback clients to launch local desktop VLC
             client_ip = (self.client_address[0] if self.client_address else "")
@@ -3939,6 +3998,23 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
 
         if path == "/api/stream":
             return self._handle_ffmpeg_stream(qs)
+
+        if path.startswith("/api/playlist/") and path.endswith(".m3u"):
+            pid = path[len("/api/playlist/"):-4].strip()
+            with _vlc_playlists_lock:
+                entry = _vlc_playlists.get(pid)
+            if not entry or entry[0] < time.time():
+                return self._send_json({"error": "Playlist expired or not found"}, 404)
+            body = entry[1].encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/x-mpegurl; charset=utf-8")
+            self.send_header("Content-Disposition", 'inline; filename="timostream-1080p.m3u"')
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
 
         if path == "/api/proxy":
             return self._handle_proxy(qs)
