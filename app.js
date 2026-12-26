@@ -3,7 +3,7 @@
   const STORAGE_PROGRESS = "timostream_web_progress_v1";
   const STORAGE_FILTER = "timostream_web_filter_v1";
   const STORAGE_QUALITY_MODE = "timostream_web_quality_mode_v1"; // "1080_only" | "max_1080" | "all"
-  const STORAGE_PLAYER_MODE = "timostream_web_player_mode_v1";
+  const STORAGE_PLAYER_MODE = "timostream_web_player_mode_v2";
   const STORAGE_AUTOPLAY = "timostream_web_autoplay_v1";
   const STORAGE_SOURCE = "timostream_web_source_v1";
 
@@ -39,7 +39,7 @@
     langFilter: localStorage.getItem(STORAGE_FILTER) || "all",
     genreFilter: "All",
     qualityMode: localStorage.getItem(STORAGE_QUALITY_MODE) || "1080_only",
-    defaultPlayer: localStorage.getItem(STORAGE_PLAYER_MODE) || (IS_MOBILE_DEVICE ? "vlc" : "browser"),
+    defaultPlayer: localStorage.getItem(STORAGE_PLAYER_MODE) || "browser",
     autoPlayClick: localStorage.getItem(STORAGE_AUTOPLAY) !== "0",
     playRequestId: 0,
     selectedItem: null,
