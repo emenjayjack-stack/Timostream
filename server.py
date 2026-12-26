@@ -2198,28 +2198,73 @@ def _title_tokens(s: str) -> set[str]:
     return {tok for tok in cleaned.split() if len(tok) >= 2 and tok not in STOP_WORDS}
 
 
-def _match_score(entry_title: str, target_title: str, target_year: str | None) -> int:
-    et = _title_tokens(entry_title)
+_TITLE_HEAD_CUT_RX = re.compile(
+    r"(?:\s*[\(\[\{\|]|\b(?:19\d{2}|20\d{2}|web[\s._-]?dl|web[\s._-]?rip|bluray|blu[\s._-]?ray|hdrip|brrip|dvdrip|hdtc|hdts|camrip|4k|uhd|2160p|1080p|720p|480p|360p|hindi|tamil|telugu|malayalam|kannada|english|dual[\s._-]?audio|multi[\s._-]?audio|season[\s._-]*\d+|s\d{1,2}(?:e\d{1,2})?|dd5\.1|ddp5\.1|hevc|x264|x265|10bit|esub|org|uncut|remastered|remux|hdr10?|ds4k)\b)",
+    re.I,
+)
+
+
+def _extract_title_head(raw: str) -> str:
+    s = re.sub(r"[._]+", " ", (raw or "").strip())
+    s = re.sub(r"[\-–—:]+", " ", s)
+    m = _TITLE_HEAD_CUT_RX.search(s)
+    if m and m.start() > 0:
+        s = s[: m.start()]
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _match_score(entry_title: str, target_title: str, target_year: str | None, is_series: bool = False) -> int:
+    et_raw = (entry_title or "").strip()
+    if not et_raw:
+        return 0
+    # Reject TV series / seasons when looking for a movie
+    if not is_series and (SEASON_RX.search(et_raw) or re.search(r"\b(?:web[\s._-]?series|tv[\s._-]?show|complete\s+season|all\s+episodes)\b", et_raw, re.I)):
+        return 0
+
     tt = _title_tokens(target_title)
     if not tt:
         return 0
+    et = _title_tokens(et_raw)
     overlap = len(et & tt)
     if overlap == 0:
         return 0
     ratio = overlap / len(tt)
     if ratio < 0.7:
         return 0
-    score = int(ratio * 100)
-    if target_year and target_year in entry_title:
-        score += 40
-    elif target_year:
-        ym = YEAR_RX.search(entry_title)
-        if ym and ym.group(1) != target_year:
-            score -= 30
-    return score
+
+    # Strict title-head check so "Devil in Dune (2021)" or "Dune: Prophecy" never matches "Dune (2021)"
+    head_tokens = _title_tokens(_extract_title_head(et_raw))
+    extra = head_tokens - tt
+    if not is_series and head_tokens:
+        # Allow "Part One" / "Part 1" suffix only when target has no part/number
+        allowed_part_one = {"part", "one", "1", "pt", "i"}
+        target_has_num = any(tok in {"1", "2", "3", "4", "5", "6", "one", "two", "three", "four", "part"} for tok in tt)
+        is_part_one_alias = (not target_has_num) and extra and extra.issubset(allowed_part_one) and ("one" in extra or "1" in extra or "i" in extra)
+        if extra and not is_part_one_alias:
+            return 0
+
+    # Strict year check: reject obvious sequels/remakes from a different year (> 1 yr gap)
+    ym = YEAR_RX.search(et_raw)
+    if target_year:
+        if target_year in et_raw:
+            year_bonus = 40
+        elif ym:
+            try:
+                if abs(int(ym.group(1)) - int(target_year)) > 1:
+                    return 0
+            except Exception:
+                pass
+            year_bonus = -10
+        else:
+            year_bonus = 0
+    else:
+        year_bonus = 0
+
+    exact_bonus = 40 if head_tokens == tt else 0
+    return int(ratio * 100) + exact_bonus + year_bonus
 
 
-def fanout_servers_for_title(title: str, year: str | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def fanout_servers_for_title(title: str, year: str | None, is_series: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Returns (servers, site_statuses)."""
     sites = load_sites()
 
@@ -2234,7 +2279,7 @@ def fanout_servers_for_title(title: str, year: str | None) -> tuple[list[dict[st
             return [], {"siteId": sid, "siteName": sname, "count": 0, "error": sr["error"]}
         scored = []
         for it in sr["items"]:
-            sc = _match_score(it["title"], title, year)
+            sc = _match_score(it["title"], title, year, is_series=is_series)
             if sc >= 70:
                 scored.append((sc, it))
         scored.sort(key=lambda x: x[0], reverse=True)
@@ -3048,7 +3093,7 @@ def find_best_working_stream(
     Supports movies AND exact series season/episode matching (skipping batch zips).
     Cached 10 minutes per (url, season, episode, only_1080, strict_1080, prefer_light).
     """
-    ck = f"play_best:{url}:{1 if only_1080 else 0}:{1 if strict_1080 else 0}:{1 if prefer_light else 0}:s{season or 0}e{episode or 0}"
+    ck = f"play_best_v2:{url}:{1 if only_1080 else 0}:{1 if strict_1080 else 0}:{1 if prefer_light else 0}:s{season or 0}e{episode or 0}"
     cached = cache.get(ck)
     if cached is not None:
         return cached
@@ -3124,6 +3169,11 @@ def find_best_working_stream(
                 fn = (st.get("fileName") or "").lower()
                 if is_ep_query and not _matches_episode_file(fn):
                     continue
+                if title and not is_target_series and st.get("fileName"):
+                    # Verify resolved filename actually matches the requested movie (blocks "Devil in Dune" etc.)
+                    raw_fn = str(st.get("fileName") or "")
+                    if _match_score(raw_fn, title, year, is_series=False) == 0:
+                        continue
                 if only_1080 and not (
                     "1080p" in fn
                     or "1080p" in str(srv.get("name") or "").lower()
@@ -3145,12 +3195,15 @@ def find_best_working_stream(
         return None
 
     title = ""
+    year = None
+    is_target_series = is_ep_query
     found: list[dict[str, Any]] = []
 
     if url.startswith("cm://"):
         meta = cm_detail(url)
         title = meta["title"]
         year = meta.get("year")
+        is_target_series = is_ep_query or meta.get("mediaType") == "series"
         sites = load_sites()
         order = {"netmirror": 0, "movies4u": 1, "moviesdrive": 2, "4khdhub": 3, "extramovies": 4, "hdhub4u": 5, "katmoviehd": 6, "vegamovies": 7} if is_ep_query else {"netmirror": 0, "moviesdrive": 1, "4khdhub": 2, "movies4u": 3, "extramovies": 4, "hdhub4u": 5, "katmoviehd": 6, "vegamovies": 7}
         sites.sort(key=lambda s: order.get(s["id"], 9))
@@ -3164,7 +3217,7 @@ def find_best_working_stream(
                 return None
             scored = []
             for it in sr["items"]:
-                sc = _match_score(it["title"], title, year)
+                sc = _match_score(it["title"], title, year, is_series=is_target_series)
                 if sc < 70:
                     continue
                 if is_ep_query:
@@ -3792,7 +3845,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                         meta["servers"] = []
                         meta["serverStatuses"] = []
                         return self._send_json(meta)
-                    servers, statuses = fanout_servers_for_title(meta["title"], meta.get("year"))
+                    servers, statuses = fanout_servers_for_title(meta["title"], meta.get("year"), is_series=(meta.get("mediaType") == "series"))
                     meta["servers"] = servers
                     meta["serverStatuses"] = statuses
                     return self._send_json(meta)
