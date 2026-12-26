@@ -57,6 +57,8 @@
     selectedItem: null,
     selectedStreamIdx: 0,
     activeStreams: [],
+    all1080LoadedFor: "",
+    all1080Loading: false,
     // Playback state for live ffmpeg fragmented MP4 seeking + audio tracks
     playbackMode: "remux", // "remux" | "transcode" | "proxy" | "direct"
     currentStreamObj: null,
@@ -1785,7 +1787,15 @@
         const batchRes = await apiJson("/api/resolve-batch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ servers: allServers, only1080: true, maxCheck: 12, preferLight: IS_IOS_SAFARI })
+          body: JSON.stringify({
+            servers: allServers,
+            only1080: true,
+            maxCheck: 18,
+            preferLight: IS_IOS_SAFARI,
+            title: data.title || item.title || "",
+            year: data.year || item.year || "",
+            isSeries: isSeriesItem(item)
+          })
         });
         const working = batchRes.streams || [];
         list.innerHTML = "";
@@ -2061,6 +2071,8 @@
       opt.selected = idx === state.selectedStreamIdx;
       sel.appendChild(opt);
     });
+    state.all1080LoadedFor = "";
+    renderSettings1080List();
     renderExternalButtons($("playerExtLinks"), stream.url, stream.proxyUrl);
 
     const saved = loadProgress()[item.id || item.url];
@@ -2097,6 +2109,139 @@
         screen.orientation.unlock();
       }
     } catch {}
+  }
+
+  function syncStreamSelectOptions() {
+    const sel = $("streamSelect");
+    if (!sel) return;
+    sel.innerHTML = "";
+    state.activeStreams.forEach((s, idx) => {
+      const opt = document.createElement("option");
+      opt.value = String(idx);
+      opt.textContent = [s.source || s.host, s.quality || s.type, s.sizeLabel].filter(Boolean).join(" · ");
+      opt.selected = idx === state.selectedStreamIdx;
+      sel.appendChild(opt);
+    });
+  }
+
+  function renderSettings1080List() {
+    const listEl = $("all1080List");
+    const stEl = $("all1080Status");
+    if (!listEl || !stEl) return;
+    listEl.innerHTML = "";
+    const streams = state.activeStreams || [];
+    if (!streams.length) {
+      stEl.textContent = state.all1080Loading ? "Scanning all servers for working 1080p links…" : "No verified 1080p links loaded yet.";
+      return;
+    }
+    const sources = new Set(streams.map((s) => s.source || s.host).filter(Boolean));
+    if (!state.all1080Loading) {
+      stEl.textContent = `${streams.length} working link${streams.length === 1 ? "" : "s"} from ${sources.size} server${sources.size === 1 ? "" : "s"}${IS_IOS_SAFARI ? " (lightest GB first)" : ""}.`;
+    }
+    streams.forEach((s, idx) => {
+      const row = document.createElement("div");
+      row.className = `settings-link-item ${idx === state.selectedStreamIdx ? "active" : ""}`;
+      const title = document.createElement("div");
+      title.className = "settings-link-title";
+      title.textContent = `${idx === state.selectedStreamIdx ? "✓ " : ""}${s.source || s.host || "Server"} · ${s.quality || "1080p"}${s.sizeLabel ? " · " + s.sizeLabel : ""}`;
+      const meta = document.createElement("div");
+      meta.className = "settings-link-meta";
+      meta.textContent = [s.fileName || s.serverName, s.codecHint ? s.codecHint.toUpperCase() : "", s.latencyMs > 0 ? `${s.latencyMs}ms` : ""].filter(Boolean).join(" · ");
+      const acts = document.createElement("div");
+      acts.className = "settings-link-actions";
+      const playBtn = document.createElement("button");
+      playBtn.type = "button";
+      playBtn.className = "btn btn-primary btn-sm";
+      playBtn.textContent = idx === state.selectedStreamIdx ? "Playing" : "Play";
+      playBtn.onclick = () => {
+        const cur = currentPlaybackTime();
+        state.selectedStreamIdx = idx;
+        state.currentStreamObj = s;
+        state._triedProxyFallback = false;
+        state._triedTranscodeFallback = false;
+        syncStreamSelectOptions();
+        renderSettings1080List();
+        renderExternalButtons($("playerExtLinks"), s.url, s.proxyUrl);
+        startStreamAt(cur);
+        loadStreamInfo(s);
+        showBadge(`Switched: ${s.source || s.host} (${s.sizeLabel || s.quality || "1080p"})`);
+      };
+      const vlcLink = document.createElement("a");
+      vlcLink.className = "btn btn-vlc btn-sm";
+      vlcLink.href = vlcDeepLink(s.url);
+      vlcLink.textContent = "VLC";
+      vlcLink.onclick = (ev) => {
+        ev.preventDefault();
+        launchVlc(s, state.selectedItem?.title || "Video");
+      };
+      acts.append(playBtn, vlcLink);
+      row.append(title, meta, acts);
+      listEl.appendChild(row);
+    });
+  }
+
+  async function loadAll1080LinksForCurrent(force = false) {
+    const item = state.selectedItem;
+    if (!state.apiReady || !item || !item.url || state.all1080Loading) return;
+    if (Array.isArray(item.streams) && item.streams.length && !item.url.startsWith("cm://")) return;
+    const key = `${item.url}|${state.currentEpisode ? `${state.currentEpisode.season}x${state.currentEpisode.episode}` : "movie"}`;
+    if (!force && state.all1080LoadedFor === key) return;
+
+    state.all1080Loading = true;
+    const stEl = $("all1080Status");
+    const btn = $("loadAll1080Btn");
+    if (stEl) stEl.textContent = "Scanning all servers for verified 1080p links…";
+    if (btn) { btn.disabled = true; btn.textContent = "Scanning…"; }
+    try {
+      const det = await apiJson(`/api/detail?url=${encodeURIComponent(item.url)}&site=${encodeURIComponent(item.siteId || "")}`);
+      const allServers = det.servers || [];
+      if (!allServers.length) {
+        if (stEl) stEl.textContent = "No additional mirrors found across servers.";
+        state.all1080LoadedFor = key;
+        return;
+      }
+      const batchRes = await apiJson("/api/resolve-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          servers: allServers,
+          only1080: true,
+          maxCheck: 18,
+          preferLight: IS_IOS_SAFARI,
+          title: det.title || item.title || "",
+          year: det.year || item.year || "",
+          isSeries: Boolean(state.currentEpisode || isSeriesItem(item))
+        })
+      });
+      if (state.selectedItem !== item) return;
+      const found = batchRes.streams || [];
+      const curUrl = state.currentStreamObj?.url || "";
+      const merged = [];
+      const seen = new Set();
+      if (state.currentStreamObj && curUrl) {
+        merged.push(state.currentStreamObj);
+        seen.add(curUrl);
+      }
+      for (const s of found) {
+        if (!s || !s.url || seen.has(s.url)) continue;
+        seen.add(s.url);
+        merged.push(s);
+      }
+      // Keep current stream selected, while keeping all working 1080p links sorted cleanly
+      state.activeStreams = merged;
+      state.selectedStreamIdx = curUrl ? Math.max(0, merged.findIndex((x) => x.url === curUrl)) : 0;
+      state.all1080LoadedFor = key;
+      syncStreamSelectOptions();
+      renderSettings1080List();
+      if (stEl) {
+        stEl.textContent = `Showing ${merged.length} verified working 1080p link${merged.length === 1 ? "" : "s"} (checked ${batchRes.checkedCount || 0} mirror${batchRes.checkedCount === 1 ? "" : "s"}).`;
+      }
+    } catch (e) {
+      if (stEl) stEl.textContent = `Scan error: ${e.message || "failed"}`;
+    } finally {
+      state.all1080Loading = false;
+      if (btn) { btn.disabled = false; btn.textContent = "Refresh"; }
+    }
   }
 
   function _closePlayerInternal() {
@@ -2653,11 +2798,16 @@
         }
         $("playerSettingsPanel").hidden = false;
         pushLayer("player_settings");
+        renderSettings1080List();
+        loadAll1080LinksForCurrent(false);
       } else if (!popUiLayer("player_settings")) {
         $("playerSettingsPanel").hidden = true;
       }
       showHud();
     };
+    if ($("loadAll1080Btn")) {
+      $("loadAll1080Btn").onclick = () => loadAll1080LinksForCurrent(true);
+    }
     $("closeSettingsBtn").onclick = () => {
       if (!popUiLayer("player_settings")) $("playerSettingsPanel").hidden = true;
       showHud();

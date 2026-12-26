@@ -3387,6 +3387,9 @@ def resolve_batch_working(
     only_1080: bool = True,
     max_check: int = 10,
     prefer_light: bool = False,
+    target_title: str = "",
+    target_year: str | None = None,
+    is_series: bool = False,
 ) -> dict[str, Any]:
     """Resolves candidate mirrors in parallel and returns ONLY verified working streams."""
     candidates: list[dict[str, Any]] = []
@@ -3444,6 +3447,9 @@ def resolve_batch_working(
                 continue
             if only_1080 and re.search(r"\b(2160p|4k|uhd|480p|720p)\b", fname, re.I) and "1080p" not in fname:
                 continue
+            if target_title and not is_series and st.get("fileName"):
+                if _match_score(str(st.get("fileName") or ""), target_title, target_year, is_series=False) == 0:
+                    continue
             enriched = dict(st)
             enriched["serverName"] = srv.get("name") or srv.get("source") or "Stream"
             enriched["source"] = srv.get("source") or ""
@@ -3640,7 +3646,10 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                 servers = body.get("servers") or []
                 only_1080 = bool(body.get("only1080", True))
                 prefer_light = bool(body.get("preferLight", False))
-                max_check = max(1, min(14, int(body.get("maxCheck", 10))))
+                target_title = str(body.get("title") or "").strip()
+                target_year = str(body.get("year") or "").strip() or None
+                is_series_req = bool(body.get("isSeries", False))
+                max_check = max(1, min(18, int(body.get("maxCheck", 12))))
                 nm_servers = [
                     s for s in servers
                     if str(s.get("siteId") or "") == "netmirror"
@@ -3654,7 +3663,15 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                         st["isVerifiedVideo"] = True
                         nm_streams.append(st)
                     base = (
-                        resolve_batch_working(other_servers, only_1080=only_1080, max_check=max_check, prefer_light=prefer_light)
+                        resolve_batch_working(
+                            other_servers,
+                            only_1080=only_1080,
+                            max_check=max_check,
+                            prefer_light=prefer_light,
+                            target_title=target_title,
+                            target_year=target_year,
+                            is_series=is_series_req,
+                        )
                         if other_servers
                         else {"streams": [], "checkedCount": 0, "totalCandidates": 0, "skippedChallenge": 0}
                     )
@@ -3662,7 +3679,17 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                     base["checkedCount"] = int(base.get("checkedCount") or 0) + len(nm_streams)
                     base["totalCandidates"] = int(base.get("totalCandidates") or 0) + len(nm_streams)
                     return self._send_json(base)
-                return self._send_json(resolve_batch_working(servers, only_1080=only_1080, max_check=max_check, prefer_light=prefer_light))
+                return self._send_json(
+                    resolve_batch_working(
+                        servers,
+                        only_1080=only_1080,
+                        max_check=max_check,
+                        prefer_light=prefer_light,
+                        target_title=target_title,
+                        target_year=target_year,
+                        is_series=is_series_req,
+                    )
+                )
             except Exception as e:
                 return self._send_json({"error": str(e)}, 400)
 

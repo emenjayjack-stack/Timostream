@@ -672,6 +672,72 @@ button:focus-visible, input:focus-visible, select:focus-visible, .poster-card:fo
 }
 
 .settings-title { font-weight: 700; font-size: 15px; }
+
+.settings-links-box {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  background: rgba(10, 12, 18, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-links-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e5e7eb;
+}
+.settings-links-status {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.settings-links-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.settings-link-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.settings-link-item.active {
+  border-color: var(--accent);
+  background: rgba(59, 130, 246, 0.14);
+}
+.settings-link-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fff;
+  word-break: break-word;
+  line-height: 1.3;
+}
+.settings-link-meta {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.settings-link-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.settings-link-actions .btn,
+.settings-link-actions a.btn {
+  padding: 4px 10px;
+  font-size: 11px;
+}
 .settings-row {
   display: flex;
   flex-direction: column;
