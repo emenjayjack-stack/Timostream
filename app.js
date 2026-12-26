@@ -19,6 +19,16 @@
   const IS_MOBILE_DEVICE = /android|iphone|ipad|ipod/i.test(navigator.userAgent || "");
   const IS_IOS_SAFARI = /iphone|ipad|ipod/i.test(navigator.userAgent || "") ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const SUPPORTS_HEVC_HVC1 = (() => {
+    if (IS_IOS_SAFARI) return true;
+    try {
+      const v = document.createElement("video");
+      return Boolean(v.canPlayType && (
+        v.canPlayType('video/mp4; codecs="hvc1.1.6.L120.90"') ||
+        v.canPlayType('video/mp4; codecs="hev1.1.6.L120.90"')
+      ));
+    } catch { return false; }
+  })();
 
   const state = {
     apiReady: false,
@@ -229,6 +239,7 @@
     if (audioIdx > 0) params.set("audio", String(audioIdx));
     if (startSec > 0.5) params.set("start", startSec.toFixed(2));
     if (mode === "transcode") params.set("mode", "transcode");
+    else if (SUPPORTS_HEVC_HVC1) params.set("hevcCopy", "1");
     return `${window.location.origin}/api/stream?${params.toString()}`;
   }
 
@@ -2059,7 +2070,12 @@
     updateSeriesPlayerControls();
     showHud();
     startStreamAt(startAt);
-    loadStreamInfo(stream);
+    // Delay metadata probe slightly so it doesn't compete with /api/stream startup on 512 MB containers
+    setTimeout(() => {
+      if (state.currentStreamObj === stream && !$("playerModal").hidden) {
+        loadStreamInfo(stream);
+      }
+    }, 2200);
   }
 
   function exitAnyFullscreen(videoEl) {

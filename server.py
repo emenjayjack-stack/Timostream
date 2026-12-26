@@ -3233,14 +3233,14 @@ def find_best_working_stream(
                     found.append(hit)
                     hit_gb = (int(hit.get("contentLengthBytes") or 0)) / (1024.0 ** 3)
                     is_r2 = "r2." in (hit.get("host") or "")
-                    # Instant return only for a light (<= 2.8 GB) R2 link (never stop early on workers.dev!)
-                    if is_r2 and 0.4 <= hit_gb <= 2.8:
+                    # Instant return for a light/mid (<= 3.5 GB) R2 link for faster Safari startup
+                    if is_r2 and 0.4 <= hit_gb <= 3.5:
                         break
-                    # Wait longer (up to 4.5s) if hit is heavy (> 3.8 GB) or workers.dev so lighter R2 links can win
+                    # Wait briefly so lighter R2 links can still win without stalling startup
                     if not is_r2:
-                        wait_more = 3.0
+                        wait_more = 1.5
                     else:
-                        wait_more = 0.8 if (0.4 <= hit_gb <= 3.8) else 4.5
+                        wait_more = 0.6 if (0.4 <= hit_gb <= 4.5) else 2.5
                     new_dl = time.time() + wait_more
                     if deadline is None or new_dl < deadline:
                         deadline = new_dl
@@ -3904,6 +3904,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
         target = sanitize_url((qs.get("url") or [""])[0])
         referer = (qs.get("referer") or [""])[0]
         mode = (qs.get("mode") or ["auto"])[0].lower()
+        hevc_copy = (qs.get("hevcCopy") or ["0"])[0] == "1"
         try:
             audio_idx = max(0, int((qs.get("audio") or ["0"])[0] or "0"))
         except Exception:
@@ -3916,20 +3917,30 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
         if not target or not _is_safe_proxy_target(target):
             return self._send_json({"error": "Invalid or disallowed stream target"}, 400)
 
-        # Fast-path: if filename clearly indicates H.264/x264 and mode is auto, skip the extra probe round-trip!
+        # Fast-path: skip probe round-trip when filename clearly indicates H.264 or HEVC (for iOS/Safari hvc1 copy)
         low_target = target.lower()
         looks_h264 = any(k in low_target for k in ("x264", "h264", "h.264", ".avc."))
         looks_hevc = any(k in low_target for k in ("x265", "hevc", "h265", "h.265", ".av1."))
+        use_hvc1_tag = False
         if mode == "transcode":
             needs_transcode = True
             info = cache.get(f"media_info:{target}") or {}
         elif looks_h264 and not looks_hevc:
             needs_transcode = False
             info = cache.get(f"media_info:{target}") or {}
+        elif hevc_copy and looks_hevc and ".av1." not in low_target:
+            # iOS Safari & modern Apple devices hardware-decode HEVC natively when tagged hvc1
+            needs_transcode = False
+            use_hvc1_tag = True
+            info = cache.get(f"media_info:{target}") or {}
         else:
             info = probe_media_info(target, referer)
             vcodec = (info.get("videoCodec") or "").lower()
-            needs_transcode = bool(vcodec and vcodec not in ("h264", "avc1"))
+            if hevc_copy and vcodec in ("hevc", "h265"):
+                needs_transcode = False
+                use_hvc1_tag = True
+            else:
+                needs_transcode = bool(vcodec and vcodec not in ("h264", "avc1"))
 
         def _build_ffmpeg_cmd(input_url: str, with_remote_headers: bool) -> list[str]:
             c = [FFMPEG_BIN, "-hide_banner", "-loglevel", "error"]
@@ -3956,21 +3967,27 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                 "-map", f"0:a:{audio_idx}?",
             ]
             if needs_transcode:
+                # Safe low-RAM/CPU transcode profile so 512 MB cloud containers never OOM-crash
                 c += [
+                    "-vf", "scale=-2:720",
                     "-c:v", "libx264",
-                    "-preset", "veryfast",
+                    "-preset", "ultrafast",
                     "-profile:v", "main",
                     "-level", "4.1",
-                    "-crf", "23",
+                    "-crf", "26",
                     "-pix_fmt", "yuv420p",
+                    "-threads", "1",
                     "-g", "48",
                     "-keyint_min", "48",
                     "-sc_threshold", "0",
+                    "-max_muxing_queue_size", "256",
                 ]
+            elif use_hvc1_tag:
+                c += ["-c:v", "copy", "-tag:v", "hvc1"]
             else:
                 c += ["-c:v", "copy"]
             c += [
-                "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k",
+                "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k",
                 "-sn",
                 "-movflags", "frag_keyframe+empty_moov+default_base_moof",
                 "-frag_duration", "1000000",
@@ -4027,7 +4044,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
             self.send_header("Transfer-Encoding", "chunked")
             if info.get("durationSec"):
                 self.send_header("X-Duration", f"{info['durationSec']:.2f}")
-            self.send_header("X-Video-Mode", "transcode" if needs_transcode else "copy")
+            self.send_header("X-Video-Mode", "transcode" if needs_transcode else ("copy-hvc1" if use_hvc1_tag else "copy"))
             self.end_headers()
 
             def send_chunk(data: bytes) -> None:
