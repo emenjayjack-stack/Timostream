@@ -1,0 +1,13 @@
+services:
+  timostream-web:
+    build: .
+    container_name: timostream-web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+    volumes:
+      - ./catalog.json:/app/catalog.json
+      - ./domain_overrides.json:/app/domain_overrides.json

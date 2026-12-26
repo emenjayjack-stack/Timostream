@@ -1,0 +1,76 @@
+{
+  "items": [
+    {
+      "id": "big-buck-bunny",
+      "title": "Big Buck Bunny",
+      "year": 2008,
+      "genres": ["Animation", "Comedy"],
+      "languages": ["English"],
+      "poster": "https://media.w3.org/2010/05/bunny/poster.png",
+      "backdrop": "https://peach.blender.org/wp-content/uploads/title_anouncement.jpg",
+      "description": "Blender Foundation Creative Commons sample short — replace or add your own MP4/HLS URLs in catalog.json.",
+      "streams": [
+        {
+          "label": "Sample MP4 (CC)",
+          "quality": "1080p",
+          "type": "MP4",
+          "url": "https://media.w3.org/2010/05/bunny/movie.mp4"
+        }
+      ]
+    },
+    {
+      "id": "sintel",
+      "title": "Sintel",
+      "year": 2010,
+      "genres": ["Animation", "Action", "Fantasy"],
+      "languages": ["English"],
+      "poster": "https://media.w3.org/2010/05/sintel/poster.png",
+      "backdrop": "https://media.w3.org/2010/05/sintel/poster.png",
+      "description": "Blender Foundation open movie trailer — tests the HTML5 player, seeking, and resume progress.",
+      "streams": [
+        {
+          "label": "Sample MP4 (CC)",
+          "quality": "720p",
+          "type": "MP4",
+          "url": "https://media.w3.org/2010/05/sintel/trailer.mp4"
+        }
+      ]
+    },
+    {
+      "id": "tears-of-steel",
+      "title": "Tears of Steel",
+      "year": 2012,
+      "genres": ["Sci-Fi", "Action"],
+      "languages": ["English"],
+      "poster": "https://peach.blender.org/wp-content/uploads/title_anouncement.jpg",
+      "backdrop": "https://peach.blender.org/wp-content/uploads/title_anouncement.jpg",
+      "description": "Blender Institute open sci-fi short — demonstrates 16:9 hero banners, filtering, and keyboard/remote controls.",
+      "streams": [
+        {
+          "label": "Sample MOV (CC)",
+          "quality": "720p",
+          "type": "MP4",
+          "url": "https://download.blender.org/demo/movies/ToS/tears_of_steel_720p.mov"
+        }
+      ]
+    },
+    {
+      "id": "hls-demo",
+      "title": "HLS Test Stream",
+      "year": 2015,
+      "genres": ["Animation", "Demo"],
+      "languages": ["English"],
+      "poster": "https://media.w3.org/2010/05/bunny/poster.png",
+      "backdrop": "https://peach.blender.org/wp-content/uploads/title_anouncement.jpg",
+      "description": "Adaptive-bitrate HLS sample stream (Mux test assets) for verifying the hls.js player path.",
+      "streams": [
+        {
+          "label": "HLS (multi-bitrate)",
+          "quality": "1080p",
+          "type": "HLS",
+          "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+        }
+      ]
+    }
+  ]
+}
