@@ -13,9 +13,9 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <meta name="mobile-web-app-capable" content="yes" />
   <title>TimoStream Web</title>
-  <link rel="stylesheet" href="./styles.css?v=20261226-player2" />
+  <link rel="stylesheet" href="./styles.css?v=20261226-safari3" />
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js" defer></script>
-  <script src="./app.js?v=20261226-player2" defer></script>
+  <script src="./app.js?v=20261226-safari3" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -159,7 +159,7 @@
 
   <!-- Player Modal -->
   <div class="player-overlay" id="playerModal" hidden>
-    <video id="videoEl" playsinline preload="auto"></video>
+    <video id="videoEl" playsinline webkit-playsinline preload="auto"></video>
     <div class="player-hud" id="playerHud">
       <div class="player-top">
         <button class="btn btn-ghost btn-sm" id="closePlayerBtn">← Back</button>

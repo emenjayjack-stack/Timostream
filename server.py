@@ -3956,13 +3956,24 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                 "-map", f"0:a:{audio_idx}?",
             ]
             if needs_transcode:
-                c += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
+                c += [
+                    "-c:v", "libx264",
+                    "-preset", "veryfast",
+                    "-profile:v", "main",
+                    "-level", "4.1",
+                    "-crf", "23",
+                    "-pix_fmt", "yuv420p",
+                    "-g", "48",
+                    "-keyint_min", "48",
+                    "-sc_threshold", "0",
+                ]
             else:
                 c += ["-c:v", "copy"]
             c += [
-                "-c:a", "aac", "-ac", "2", "-b:a", "192k",
+                "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k",
                 "-sn",
                 "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+                "-frag_duration", "1000000",
                 "-f", "mp4",
                 "pipe:1",
             ]

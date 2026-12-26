@@ -17,6 +17,8 @@
   const SKIP_HOSTS = ["vgmlinks."];
 
   const IS_MOBILE_DEVICE = /android|iphone|ipad|ipod/i.test(navigator.userAgent || "");
+  const IS_IOS_SAFARI = /iphone|ipad|ipod/i.test(navigator.userAgent || "") ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
   const state = {
     apiReady: false,
@@ -206,11 +208,18 @@
       // Static catalog entry (already MP4/HLS)
       return stream.url;
     }
-    const isDirectBrowserFriendly = /\.m3u8(\?|$)/i.test(stream.url) ||
-      (/\.mp4(\?|$)/i.test(stream.url) && (stream.contentType || "").includes("mp4"));
+    const urlNoQ = (stream.url || "").split("?")[0].toLowerCase();
+    const fnLow = (stream.fileName || "").toLowerCase();
+    const ctLow = (stream.contentType || "").toLowerCase();
+    const isHlsUrl = /\.m3u8(\?|$)/i.test(stream.url || "");
+    const isMp4Friendly = ctLow.includes("mp4") ||
+      (stream.type || "").toUpperCase() === "MP4" ||
+      urlNoQ.endsWith(".mp4") ||
+      fnLow.endsWith(".mp4");
+    const isDirectBrowserFriendly = isHlsUrl || isMp4Friendly;
     if (mode === "direct") return stream.url;
     if (mode === "proxy") return absUrl(stream.proxyUrl || stream.url);
-    if (mode === "remux" && isDirectBrowserFriendly && audioIdx === 0 && startSec <= 0.5) {
+    if (mode === "remux" && isDirectBrowserFriendly && audioIdx === 0 && (startSec <= 0.5 || stream.seekable)) {
       return stream.url;
     }
     const params = new URLSearchParams({
@@ -1920,13 +1929,19 @@
       state.hls = null;
     }
     const isHls = /\.m3u8(\?|$)/i.test(url);
-    if (isHls && window.Hls && window.Hls.isSupported()) {
+    const nativeHls = Boolean(video.canPlayType && video.canPlayType("application/vnd.apple.mpegurl"));
+    if (isHls && IS_IOS_SAFARI && nativeHls) {
+      // iOS Safari plays HLS natively via AVPlayer with far fewer stalls than MSE
+      video.src = url;
+      video.load();
+    } else if (isHls && window.Hls && window.Hls.isSupported()) {
       const hls = new window.Hls({ maxBufferLength: 30 });
       hls.loadSource(url);
       hls.attachMedia(video);
       state.hls = hls;
     } else {
       video.src = url;
+      video.load();
     }
   }
 
@@ -2015,6 +2030,8 @@
     state.selectedStreamIdx = list.indexOf(stream);
     state.currentStreamObj = stream;
     state.playbackMode = mode;
+    state._triedProxyFallback = false;
+    state._triedTranscodeFallback = false;
     state.audioIdx = 0;
     state.seekOffset = 0;
     state.mediaDuration = 0;
@@ -2537,8 +2554,20 @@
     video.onpause = () => { $("playPauseBtn").textContent = "Play"; $("playerHud").classList.remove("hidden-hud"); };
     video.onerror = () => {
       if (!state.currentStreamObj) return;
-      if (state.playbackMode !== "transcode" && state.currentStreamObj?.streamUrl) {
-        showBadge("Retrying in H.264 mode…");
+      const s = state.currentStreamObj;
+      // Step 1: If direct CDN MP4 failed (CORS/Referer), try Range-capable HTTP proxy first
+      if (state.playbackMode === "remux" && !state._triedProxyFallback && s.proxyUrl && ($("videoEl").currentSrc || "").indexOf("/api/") === -1) {
+        state._triedProxyFallback = true;
+        showBadge("Retrying via Range proxy…");
+        state.playbackMode = "proxy";
+        $("playbackModeSelect").value = "proxy";
+        startStreamAt(currentPlaybackTime());
+        return;
+      }
+      // Step 2: Otherwise fall back to H.264 Main L4.1 + 48kHz AAC transcode
+      if (state.playbackMode !== "transcode" && !state._triedTranscodeFallback && s.streamUrl) {
+        state._triedTranscodeFallback = true;
+        showBadge("Retrying in H.264 Safari mode…");
         state.playbackMode = "transcode";
         $("playbackModeSelect").value = "transcode";
         startStreamAt(currentPlaybackTime());
