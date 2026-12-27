@@ -701,7 +701,7 @@ object Repo {
         coroutineScope {
             otherSites.map { site ->
                 async {
-                    val found = kotlinx.coroutines.withTimeoutOrNull(11_000L) {
+                    val found = kotlinx.coroutines.withTimeoutOrNull(20_000L) {
                         runCatching {
                             val row = searchSite(site, query)
                             // Best matching post per season so every available season gets listed.
@@ -774,14 +774,59 @@ object Repo {
     fun isArchivePack(text: String): Boolean = ARCHIVE_RX.containsMatchIn(text)
 
     private val UHD_4K_RX = Regex("""\b(2160p?|4k|uhd)\b""", RegexOption.IGNORE_CASE)
+    private val FHD_1080P_RX = Regex("""\b1080p\b""", RegexOption.IGNORE_CASE)
 
-    /** Keeps single playable 1080p links only (strictly excludes 4K/2160p/UHD, ZIP/packs, and lower resolutions). */
+    /**
+     * Fetches pre-resolved mirror links for a `cm://` title from the live Render backend in parallel
+     * with direct phone scraping so slow/blocked Indian ISP search pages never starve the link list.
+     * Read-only and non-fatal: returns empty list if offline.
+     */
+    suspend fun fetchWebDetailServers(cmUrl: String): List<ServerLink> = withContext(Dispatchers.IO) {
+        if (!Cinemeta.isCmUrl(cmUrl)) return@withContext emptyList()
+        runCatching {
+            val encoded = java.net.URLEncoder.encode(cmUrl, "UTF-8")
+            val req = okhttp3.Request.Builder()
+                .url("https://timostream-web.onrender.com/api/detail?url=$encoded")
+                .header("User-Agent", "TimoStreamMobile/1.5")
+                .build()
+            val body = scraper.streamClient.newBuilder()
+                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+                .newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching emptyList<ServerLink>()
+                    resp.body?.string().orEmpty()
+                }
+            val arr = JSONObject(body).optJSONArray("servers") ?: return@runCatching emptyList()
+            val out = ArrayList<ServerLink>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val u = o.optString("url").trim()
+                val n = o.optString("name").trim()
+                if (u.isBlank() || n.isBlank()) continue
+                val src = o.optString("source").ifBlank { null }
+                val sid = o.optString("siteId").ifBlank { null }
+                val season = if (o.has("season") && !o.isNull("season")) o.optInt("season") else null
+                out.add(ServerLink(name = n, url = u, source = src, siteId = sid, season = season))
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    /** Keeps single playable 1080p links only (excludes pure 4K/2160p/UHD rows, ZIP/packs, and lower resolutions). */
     fun filter4kAnd1080p(servers: List<ServerLink>): List<ServerLink> {
         val singleOnly = servers.filter { !isArchivePack(it.name) && !isArchivePack(it.url) }
-        val fhdOnly = singleOnly.filter {
-            if (UHD_4K_RX.containsMatchIn(it.name) || UHD_4K_RX.containsMatchIn(it.url)) return@filter false
-            val q = parseServerMeta(it.name).quality
-            q == "1080p"
+        val fhdOnly = singleOnly.filter { srv ->
+            val has1080 = FHD_1080P_RX.containsMatchIn(srv.name)
+            val meta = parseServerMeta(srv.name)
+            if (has1080) {
+                // Keep real 1080p links even if a secondary label/URL slug mentions 2160p;
+                // only drop obvious giant 4K remux files mislabeled with 1080p.
+                val sz = meta.sizeGb
+                return@filter (sz == null || sz <= 11.0)
+            }
+            if (UHD_4K_RX.containsMatchIn(srv.name)) return@filter false
+            meta.quality == "1080p"
         }
         return fhdOnly.sortedByDescending { scoreFor4kThen1080p(it) }
     }
@@ -813,7 +858,7 @@ object Repo {
         if (playbackActive) return@withContext null
         if (isArchivePack(server.name) || isArchivePack(server.url)) return@withContext null
         val expectedGb = parseServerMeta(server.name).sizeGb
-        val res = kotlinx.coroutines.withTimeoutOrNull(14_000L) {
+        val res = kotlinx.coroutines.withTimeoutOrNull(22_000L) {
             runCatching {
                 resolve(
                     serverUrl = server.url,

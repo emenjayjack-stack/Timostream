@@ -190,6 +190,63 @@ fun TimoStreamMobileApp() {
     var searchResults by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
+    var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    fun triggerSearch(rawQuery: String, showSpinner: Boolean = true) {
+        val clean = rawQuery.trim()
+        searchJob?.cancel()
+        if (clean.isEmpty()) {
+            searchResults = emptyList()
+            searchError = null
+            searching = false
+            return
+        }
+        // Instant 0ms local matches from already-loaded catalog rows while network search runs.
+        val localHits = rows.orEmpty()
+            .flatMap { it.items }
+            .distinctBy { it.url }
+            .filter { it.title.contains(clean, ignoreCase = true) }
+            .take(12)
+        if (localHits.isNotEmpty() && searchResults.isEmpty()) {
+            searchResults = localHits
+        }
+        searchJob = scope.launch {
+            if (showSpinner && localHits.isEmpty()) searching = true
+            searchError = null
+            try {
+                val row = Repo.search(clean)
+                if (searchQuery.trim() == clean) {
+                    searchResults = if (row.items.isNotEmpty()) row.items else localHits
+                    searchError = if (searchResults.isEmpty()) row.error else null
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                // Superseded by newer keystroke
+            } catch (e: Exception) {
+                if (searchQuery.trim() == clean && localHits.isEmpty()) {
+                    searchResults = emptyList()
+                    searchError = e.message ?: "Search failed"
+                }
+            } finally {
+                if (searchQuery.trim() == clean) searching = false
+            }
+        }
+    }
+
+    // Live search-as-you-type (matches web app behavior): 280ms debounce after 2+ characters.
+    LaunchedEffect(searchQuery, current) {
+        if (current !is MobileScreen.Search) return@LaunchedEffect
+        val clean = searchQuery.trim()
+        if (clean.isEmpty()) {
+            searchJob?.cancel()
+            searchResults = emptyList()
+            searchError = null
+            searching = false
+            return@LaunchedEffect
+        }
+        if (clean.length < 2) return@LaunchedEffect
+        kotlinx.coroutines.delay(280L)
+        triggerSearch(clean, showSpinner = true)
+    }
 
     var sites by remember { mutableStateOf(Repo.sites) }
     val pingMap = remember { mutableStateMapOf<String, SitePingStatus>() }
@@ -396,25 +453,7 @@ fun TimoStreamMobileApp() {
                         searching = searching,
                         error = searchError,
                         progressMap = progressMap,
-                        onSearch = { q ->
-                            val clean = q.trim()
-                            if (clean.isNotEmpty()) {
-                                scope.launch {
-                                    searching = true
-                                    searchError = null
-                                    try {
-                                        val row = Repo.search(clean)
-                                        searchResults = row.items
-                                        searchError = row.error
-                                    } catch (e: Exception) {
-                                        searchResults = emptyList()
-                                        searchError = e.message ?: "Search failed"
-                                    } finally {
-                                        searching = false
-                                    }
-                                }
-                            }
-                        },
+                        onSearch = { q -> triggerSearch(q, showSpinner = true) },
                         onOpen = ::openDetail
                     )
                 }
@@ -1043,7 +1082,7 @@ private fun MobileSearchScreen(
             results.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = error ?: if (query.isBlank()) "Type a movie or series name and tap Go." else "No results found.",
+                        text = error ?: if (query.isBlank()) "Start typing a movie or series name…" else "No results found.",
                         color = TextMuted,
                         fontSize = 14.sp
                     )

@@ -190,6 +190,12 @@ fun DetailScreen(
                 }
             }
         }
+        val webAssistJob = if (isDiscoverEntry) {
+            scope.launch {
+                val assisted = Repo.fetchWebDetailServers(entry.url)
+                if (assisted.isNotEmpty()) appendBatch(Repo.filter4kAnd1080p(assisted))
+            }
+        } else null
         val extraRaw = runCatching {
             Repo.searchOtherSitesForServers(
                 title = expectedMovieTitle,
@@ -200,6 +206,7 @@ fun DetailScreen(
             )
         }.getOrDefault(emptyList())
         appendBatch(extraRaw)
+        webAssistJob?.join()
         searchingOtherSites = false
         if (selectedSeason == null) {
             selectedSeason = mergedServers.mapNotNull { it.season }.minOrNull()
