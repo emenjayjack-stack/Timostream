@@ -3,40 +3,40 @@
     {
       "id": "movies4u",
       "name": "Movies4u",
-      "baseUrl": "https://movies4u.fast",
+      "baseUrl": "https://movies4u.fan",
       "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-      "referer": "https://movies4u.fast/",
+      "referer": "https://movies4u.fan/",
       "lists": [
         {
           "title": "Latest",
-          "url": "https://movies4u.fast/"
+          "url": "https://movies4u.fan/"
         },
         {
           "title": "Bollywood",
-          "url": "https://movies4u.fast/category/bollywood/"
+          "url": "https://movies4u.fan/category/bollywood/"
         },
         {
           "title": "Hollywood",
-          "url": "https://movies4u.fast/category/hollywood/"
+          "url": "https://movies4u.fan/category/hollywood/"
         },
         {
           "title": "South Indian",
-          "url": "https://movies4u.fast/category/south-indian/"
+          "url": "https://movies4u.fan/category/south-indian/"
         },
         {
           "title": "Dual Audio",
-          "url": "https://movies4u.fast/category/dual-audio/"
+          "url": "https://movies4u.fan/category/dual-audio/"
         },
         {
           "title": "Web Series",
-          "url": "https://movies4u.fast/category/web-series/"
+          "url": "https://movies4u.fan/category/web-series/"
         },
         {
           "title": "TV Show",
-          "url": "https://movies4u.fast/category/tv-show/"
+          "url": "https://movies4u.fan/category/tv-show/"
         }
       ],
-      "searchUrlTemplate": "https://movies4u.fast/?s={query}",
+      "searchUrlTemplate": "https://movies4u.fan/?s={query}",
       "listItem": "article.entry-card",
       "listTitle": "h2.entry-title a",
       "listLink": "h2.entry-title a",
@@ -402,48 +402,48 @@
     {
       "id": "vegamovies",
       "name": "VegaMovies",
-      "baseUrl": "https://vegamovies32.co.in",
+      "baseUrl": "https://vegamovies34.co.in",
       "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-      "referer": "https://vegamovies32.co.in/",
+      "referer": "https://vegamovies34.co.in/",
       "lists": [
         {
           "title": "Latest",
-          "url": "https://vegamovies32.co.in/"
+          "url": "https://vegamovies34.co.in/"
         },
         {
           "title": "Bollywood",
-          "url": "https://vegamovies32.co.in/bollywood-movies/"
+          "url": "https://vegamovies34.co.in/bollywood-movies/"
         },
         {
           "title": "Hollywood",
-          "url": "https://vegamovies32.co.in/hollywood-movies/"
+          "url": "https://vegamovies34.co.in/hollywood-movies/"
         },
         {
           "title": "Dual Audio",
-          "url": "https://vegamovies32.co.in/dual-audio-hindi-english-movies/"
+          "url": "https://vegamovies34.co.in/dual-audio-hindi-english-movies/"
         },
         {
           "title": "South Hindi",
-          "url": "https://vegamovies32.co.in/dual-audio-hindi-english-movies/south-indian-dubbed-movies-download/"
+          "url": "https://vegamovies34.co.in/dual-audio-hindi-english-movies/south-indian-dubbed-movies-download/"
         },
         {
           "title": "Web Series",
-          "url": "https://vegamovies32.co.in/tv-shows/web-series-hindi/"
+          "url": "https://vegamovies34.co.in/tv-shows/web-series-hindi/"
         },
         {
           "title": "Hindi TV",
-          "url": "https://vegamovies32.co.in/tv-shows/hindi-dubbed-tv-shows/"
+          "url": "https://vegamovies34.co.in/tv-shows/hindi-dubbed-tv-shows/"
         },
         {
           "title": "Telugu",
-          "url": "https://vegamovies32.co.in/telugu-movies-free-download/"
+          "url": "https://vegamovies34.co.in/telugu-movies-free-download/"
         },
         {
           "title": "Tamil",
-          "url": "https://vegamovies32.co.in/tamil-movies/"
+          "url": "https://vegamovies34.co.in/tamil-movies/"
         }
       ],
-      "searchUrlTemplate": "https://vegamovies32.co.in/index.php?do=search&subaction=search&story={query}",
+      "searchUrlTemplate": "https://vegamovies34.co.in/index.php?do=search&subaction=search&story={query}",
       "listItem": "article.post-item",
       "listTitle": "h3.entry-title a",
       "listLink": "h3.entry-title a",
@@ -737,11 +737,26 @@
       "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
       "referer": "https://moviesflixmax.net/",
       "lists": [
-        { "title": "Latest", "url": "https://moviesflixmax.net/" },
-        { "title": "Dual Audio", "url": "https://moviesflixmax.net/dual-audio-hindi-english-movies/" },
-        { "title": "Bollywood", "url": "https://moviesflixmax.net/bollywood-movies/" },
-        { "title": "South Hindi", "url": "https://moviesflixmax.net/south-indian-dubbed-movies-download/" },
-        { "title": "Web Series", "url": "https://moviesflixmax.net/tv-shows/web-series-hindi/" }
+        {
+          "title": "Latest",
+          "url": "https://moviesflixmax.net/"
+        },
+        {
+          "title": "Dual Audio",
+          "url": "https://moviesflixmax.net/dual-audio-hindi-english-movies/"
+        },
+        {
+          "title": "Bollywood",
+          "url": "https://moviesflixmax.net/bollywood-movies/"
+        },
+        {
+          "title": "South Hindi",
+          "url": "https://moviesflixmax.net/south-indian-dubbed-movies-download/"
+        },
+        {
+          "title": "Web Series",
+          "url": "https://moviesflixmax.net/tv-shows/web-series-hindi/"
+        }
       ],
       "searchUrlTemplate": "https://moviesflixmax.net/index.php?do=search&subaction=search&story={query}",
       "listItem": "article.post-item",
@@ -810,7 +825,10 @@
       "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
       "referer": "https://www.mkvhub.rest/",
       "lists": [
-        { "title": "Latest", "url": "https://www.mkvhub.rest/" }
+        {
+          "title": "Latest",
+          "url": "https://www.mkvhub.rest/"
+        }
       ],
       "searchUrlTemplate": "https://www.mkvhub.rest/?s={query}",
       "listItem": "figure",
