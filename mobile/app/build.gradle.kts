@@ -11,8 +11,8 @@ android {
         applicationId = "com.ollie.timostream.mobile"
         minSdk = 21
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2-mobile"
+        versionCode = 4
+        versionName = "1.3-mobile"
     }
 
     signingConfigs {

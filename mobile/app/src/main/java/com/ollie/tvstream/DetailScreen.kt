@@ -101,6 +101,10 @@ fun DetailScreen(
     val probedUrls = remember(entry.url) {
         java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
     }
+    val startedProbeUrls = remember(entry.url) {
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    }
+    val probeSem = remember(entry.url) { Semaphore(6) }
 
     LaunchedEffect(entry.url, reload) {
         detail = null
@@ -111,6 +115,7 @@ fun DetailScreen(
         selectedSeason = null
         episodePicker = null
         probedUrls.clear()
+        startedProbeUrls.clear()
         checkingLive = false
         searchingOtherSites = false
         checkedCount = 0
@@ -201,7 +206,7 @@ fun DetailScreen(
         }
     }
 
-    // Live HTTP Range validation for the selected season's servers (plus season-agnostic series hubs).
+    // Live HTTP Range validation launched per-link so arriving sites NEVER cancel in-flight probes.
     LaunchedEffect(mergedServers, selectedSeason, entry.url) {
         if (NetMirror.isNmUrl(entry.url)) return@LaunchedEffect
         val d = detail ?: return@LaunchedEffect
@@ -212,31 +217,34 @@ fun DetailScreen(
                 !Repo.isArchivePack(srv.name) && !Repo.isArchivePack(srv.url)
         }
         totalToCheck = seasonServers.size
-        val pending = seasonServers.filter { !probedUrls.contains(it.url) }
-        checkedCount = seasonServers.size - pending.size
-        if (pending.isEmpty()) {
-            checkingLive = false
+        checkedCount = seasonServers.count { probedUrls.contains(it.url) }
+        val newTargets = seasonServers.filter { !probedUrls.contains(it.url) && startedProbeUrls.add(it.url) }
+        if (newTargets.isEmpty()) {
+            checkingLive = seasonServers.any { !probedUrls.contains(it.url) }
             return@LaunchedEffect
         }
         checkingLive = true
-        val sem = Semaphore(6)
-        try {
-            coroutineScope {
-                pending.map { srv ->
-                    async {
-                        val hit = runCatching {
-                            sem.withPermit { Repo.validateServerLive(srv, expectedTitle = expectedMovieTitle) }
-                        }.getOrNull()
-                        if (hit != null) {
-                            liveMap = liveMap + (srv.url to hit)
-                        }
-                        probedUrls.add(srv.url)
-                        checkedCount = seasonServers.count { probedUrls.contains(it.url) }
+        for (srv in newTargets) {
+            scope.launch {
+                try {
+                    val hit = runCatching {
+                        probeSem.withPermit { Repo.validateServerLive(srv, expectedTitle = expectedMovieTitle) }
+                    }.getOrNull()
+                    if (hit != null) {
+                        liveMap = liveMap + (srv.url to hit)
                     }
-                }.awaitAll()
+                } finally {
+                    probedUrls.add(srv.url)
+                    val curSeason = selectedSeason ?: mergedServers.mapNotNull { it.season }.minOrNull()
+                    val curList = mergedServers.filter { s ->
+                        (curSeason == null || s.season == null || s.season == curSeason) &&
+                            !Repo.isArchivePack(s.name) && !Repo.isArchivePack(s.url)
+                    }
+                    totalToCheck = curList.size
+                    checkedCount = curList.count { probedUrls.contains(it.url) }
+                    checkingLive = curList.any { !probedUrls.contains(it.url) }
+                }
             }
-        } finally {
-            checkingLive = false
         }
     }
 
@@ -445,32 +453,21 @@ fun DetailScreen(
                             (if ((live?.latencyMs ?: 0L) > 0L) (60 - ((live?.latencyMs ?: 0L) / 50L).toInt()).coerceIn(-40, 60) else 0)
                     }
             }
-            // Show verified LIVE links first; also show discovered links still being probed (or ready to tap)
-            // so the user never stares at a blank spinner for 20-40 seconds!
+            // Keep ALL discovered 1080p links visible so links never vanish after appearing:
+            // 1) Verified LIVE links pinned at top (sorted by speed/quality)
+            // 2) Currently checking links in the middle
+            // 3) Unverified/timed-out links kept below so the user can still tap Play / VLC.
             val displayServers = remember(verifiedServers, candidatesHiRes, liveMap, checkedCount) {
                 val verifiedUrls = verifiedServers.mapTo(HashSet()) { it.url }
-                val pending = candidatesHiRes
-                    .filter { !verifiedUrls.contains(it.url) && !probedUrls.contains(it.url) }
-                verifiedServers + pending
+                val inProgress = candidatesHiRes.filter { !verifiedUrls.contains(it.url) && !probedUrls.contains(it.url) }
+                val unverified = candidatesHiRes.filter { !verifiedUrls.contains(it.url) && probedUrls.contains(it.url) }
+                verifiedServers + inProgress + unverified
             }
             val bestServer = remember(verifiedServers, displayServers, liveMap) {
                 Repo.pickBestServer(verifiedServers.ifEmpty { displayServers }, liveMap)
             }
             val parsedList = remember(displayServers) { displayServers.map { it to parseServerMeta(it.name) } }
-            val filters = remember(parsedList) {
-                buildList {
-                    add("All")
-                    if (parsedList.any { it.second.quality == "4K" }) add("4K")
-                    if (parsedList.any { it.second.quality == "1080p" }) add("1080p")
-                }
-            }
-            val visibleServers = remember(parsedList, selectedFilter) {
-                when (selectedFilter) {
-                    "4K" -> parsedList.filter { it.second.quality == "4K" }
-                    "1080p" -> parsedList.filter { it.second.quality == "1080p" }
-                    else -> parsedList
-                }
-            }
+            val visibleServers = parsedList
             val savedProgress = remember(entry.url) { ProgressStore.get(context, entry.url) }
 
             LazyColumn(
@@ -577,24 +574,6 @@ fun DetailScreen(
                         }
                     }
 
-                    if (filters.size > 2) {
-                        item(key = "filters") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(filters.size) { i ->
-                                    val f = filters[i]
-                                    CategoryChip(
-                                        text = f,
-                                        selected = selectedFilter == f,
-                                        onClick = { selectedFilter = f }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     item(key = "servers_title") {
                         Row(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -609,7 +588,7 @@ fun DetailScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (checkingLive || searchingOtherSites) "4K & 1080p Links" else "Verified Live (4K & 1080p)",
+                                text = if (checkingLive || searchingOtherSites) "1080p Links" else "Verified 1080p Links",
                                 style = MaterialTheme.typography.titleLarge
                             )
                             Spacer(Modifier.width(10.dp))
@@ -622,16 +601,16 @@ fun DetailScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = if (searchingOtherSites) {
-                                        "Checking sources… $checkedCount/$totalToCheck · ${visibleServers.size} live"
+                                        "Checking sources… $checkedCount/$totalToCheck · ${verifiedServers.size} live"
                                     } else {
-                                        "Checking $checkedCount/$totalToCheck · ${visibleServers.size} live"
+                                        "Checking $checkedCount/$totalToCheck · ${verifiedServers.size} live"
                                     },
                                     color = Accent,
                                     fontSize = 12.5.sp
                                 )
                             } else {
                                 Text(
-                                    text = "${visibleServers.size} live",
+                                    text = "${verifiedServers.size} live · ${visibleServers.size} total",
                                     color = FastGreen,
                                     fontSize = 12.5.sp
                                 )
@@ -639,13 +618,16 @@ fun DetailScreen(
                         }
                     }
 
-                    itemsIndexed(visibleServers, key = { index, pair -> "$index-${pair.first.url}" }) { index, (server, meta) ->
+                    itemsIndexed(visibleServers, key = { _, pair -> pair.first.url }) { index, (server, meta) ->
+                        val isProbed = probedUrls.contains(server.url)
+                        val isLive = liveMap.containsKey(server.url)
                         ServerRow(
                             index = index,
                             server = server,
                             meta = meta,
                             liveCandidate = liveMap[server.url],
-                            isChecking = checkingLive && !liveMap.containsKey(server.url) && !probedUrls.contains(server.url),
+                            isChecking = !isLive && !isProbed && (checkingLive || searchingOtherSites),
+                            isUnverified = !isLive && isProbed,
                             isRecommended = server.url == bestServer.url,
                             onClick = { playServer(server) },
                             onPlayVlc = { playServer(server, useVlc = true) }
@@ -708,9 +690,9 @@ fun DetailScreen(
                                     CircularProgressIndicator(color = Accent, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
                                     Text(
                                         text = if (searchingOtherSites) {
-                                            "Finding best live 4K & 1080p links… ($checkedCount/$totalToCheck)"
+                                            "Finding 1080p links… ($checkedCount/$totalToCheck)"
                                         } else {
-                                            "Live checking 4K & 1080p links… ($checkedCount/$totalToCheck)"
+                                            "Checking 1080p links… ($checkedCount/$totalToCheck)"
                                         },
                                         color = TextPrimary,
                                         fontSize = 14.sp
@@ -718,7 +700,7 @@ fun DetailScreen(
                                 }
                             } else {
                                 Text(
-                                    text = "कोई लाइव 4K या 1080p लिंक नहीं मिला। थोड़ी देर बाद फिर ट्राई करें।",
+                                    text = "कोई 1080p लिंक नहीं मिला। थोड़ी देर बाद फिर ट्राई करें।",
                                     color = WarnAmber,
                                     fontSize = 14.sp
                                 )
@@ -1149,6 +1131,7 @@ private fun ServerRow(
     meta: ServerMeta,
     liveCandidate: StreamCandidate?,
     isChecking: Boolean = false,
+    isUnverified: Boolean = false,
     isRecommended: Boolean,
     onClick: () -> Unit,
     onPlayVlc: () -> Unit,
@@ -1221,6 +1204,8 @@ private fun ServerRow(
                     PillBadge(liveLabel, FastGreen.copy(alpha = 0.22f), FastGreen, FastGreen.copy(alpha = 0.5f))
                 } else if (isChecking) {
                     PillBadge("Checking…", WarnAmber.copy(alpha = 0.16f), WarnAmber, WarnAmber.copy(alpha = 0.35f))
+                } else if (isUnverified) {
+                    PillBadge("Tap to try", SurfaceHigh, TextMuted, Stroke)
                 }
                 if (isRecommended) {
                     PillBadge("BEST", Accent.copy(alpha = 0.22f), Accent, Accent.copy(alpha = 0.5f))

@@ -732,11 +732,9 @@ object Repo {
                                 async {
                                     runCatching {
                                         val info = detail(item.url, siteId = site.id)
-                                        // Keep all 4K links first plus top 1080p links per server (never clip 4K).
-                                        val hiRes = filter4kAnd1080p(info.servers)
-                                        val fourK = hiRes.filter { parseServerMeta(it.name).quality == "4K" }
-                                        val fhd = hiRes.filter { parseServerMeta(it.name).quality != "4K" }
-                                        (fourK + fhd).take(4).map { srv ->
+                                        // Keep 1080p single playable links only (no 4K/2160p, no archives).
+                                        val fhd = filter4kAnd1080p(info.servers)
+                                        fhd.take(8).map { srv ->
                                             if (srv.season == null && season != null) srv.copy(season = season) else srv
                                         }
                                     }.getOrDefault(emptyList())
@@ -775,14 +773,14 @@ object Repo {
 
     fun isArchivePack(text: String): Boolean = ARCHIVE_RX.containsMatchIn(text)
 
-    /** Keeps single playable 4K and 1080p links only (excludes ZIP/packs and lower resolutions). */
+    /** Keeps single playable 1080p links only (excludes 4K/2160p, ZIP/packs, and lower resolutions). */
     fun filter4kAnd1080p(servers: List<ServerLink>): List<ServerLink> {
         val singleOnly = servers.filter { !isArchivePack(it.name) && !isArchivePack(it.url) }
-        val hiRes = singleOnly.filter {
+        val fhdOnly = singleOnly.filter {
             val q = parseServerMeta(it.name).quality
-            q == "4K" || q == "1080p"
+            q == "1080p"
         }
-        return hiRes.sortedByDescending { scoreFor4kThen1080p(it) }
+        return fhdOnly.sortedByDescending { scoreFor4kThen1080p(it) }
     }
 
     /** Ranks verified live servers using quality/codec metadata plus live probe health & latency. */
@@ -826,7 +824,7 @@ object Repo {
             if (!c.isVerifiedVideo || c.isHtml) return@firstOrNull false
             if (expectedGb != null && expectedGb >= 1.0 && !c.isHls && c.contentLengthBytes > 0L) {
                 val actualGb = c.contentLengthBytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
-                actualGb in (expectedGb * 0.90)..(expectedGb * 1.10)
+                actualGb in (expectedGb * 0.70)..(expectedGb * 1.35)
             } else true
         }
     }
