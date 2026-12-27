@@ -6,6 +6,7 @@
   const STORAGE_PLAYER_MODE = "timostream_web_player_mode_v3";
   const STORAGE_AUTOPLAY = "timostream_web_autoplay_v1";
   const STORAGE_SOURCE = "timostream_web_source_v1";
+  const STORAGE_ADMIN_KEY = "timostream_admin_key_v1";
 
   const LANGUAGE_FILTERS = [
     { id: "all", label: "All" },
@@ -32,6 +33,8 @@
 
   const state = {
     apiReady: false,
+    isAdmin: false,
+    adminKey: localStorage.getItem(STORAGE_ADMIN_KEY) || "",
     vlcAvailable: false,
     showSourceBar: false,
     lanUrls: [],
@@ -391,22 +394,60 @@
     return true;
   }
 
-  async function initBackend() {
+  function adminHeaders() {
+    return state.adminKey ? { "X-Admin-Key": state.adminKey } : {};
+  }
+
+  function absorbAdminParamFromUrl() {
     try {
-      const health = await apiJson("/api/health");
+      const u = new URL(window.location.href);
+      if (!u.searchParams.has("admin")) return;
+      const val = (u.searchParams.get("admin") || "").trim();
+      if (!val || val === "0" || val.toLowerCase() === "off") {
+        state.adminKey = "";
+        localStorage.removeItem(STORAGE_ADMIN_KEY);
+      } else {
+        state.adminKey = val;
+        localStorage.setItem(STORAGE_ADMIN_KEY, val);
+      }
+      u.searchParams.delete("admin");
+      const clean = u.pathname + (u.search || "") + (u.hash || "");
+      history.replaceState(history.state, "", clean);
+    } catch {}
+  }
+
+  function syncAdminUi() {
+    const btn = $("openServersBtn");
+    if (btn) btn.hidden = !state.isAdmin;
+    if (!state.isAdmin) {
+      state.showSourceBar = false;
+      if ($("serversModal")) $("serversModal").hidden = true;
+    }
+    updateServersNavIndicator();
+  }
+
+  async function initBackend() {
+    absorbAdminParamFromUrl();
+    try {
+      const health = await apiJson("/api/health", { headers: adminHeaders() });
       if (health && health.ok) {
         state.apiReady = true;
+        state.isAdmin = Boolean(health.isAdmin);
         state.vlcAvailable = Boolean(health.vlcAvailable);
         state.lanUrls = health.lanUrls || [];
-        const sData = await apiJson("/api/sites");
+        const sData = await apiJson("/api/sites", { headers: adminHeaders() });
         state.sites = sData.sites || [];
-        const validSources = new Set(["discover", "catalog", ...state.sites.map((s) => s.id)]);
+        const validSources = state.isAdmin
+          ? new Set(["discover", "catalog", ...state.sites.map((s) => s.id)])
+          : new Set(["discover", "catalog"]);
         if (!validSources.has(state.source)) state.source = "discover";
       }
     } catch {
       state.apiReady = false;
+      state.isAdmin = false;
       state.source = "catalog";
     }
+    syncAdminUi();
   }
 
   async function initCatalog() {
@@ -507,7 +548,7 @@
 
   function renderSourceBar() {
     const bar = $("sourceBar");
-    bar.hidden = !state.showSourceBar && state.source === "discover";
+    bar.hidden = !state.isAdmin || (!state.showSourceBar && state.source === "discover");
     bar.innerHTML = '<span class="chip-label">Source:</span>';
     const options = [];
     if (state.apiReady) {
@@ -637,17 +678,19 @@
         };
         qBar.appendChild(btn);
       });
-      const manualBtn = document.createElement("button");
-      manualBtn.className = `chip ${state.showSourceBar ? "active" : ""}`;
-      manualBtn.style.marginLeft = "10px";
-      manualBtn.textContent = state.showSourceBar ? "Hide Servers" : "Browse Servers";
-      manualBtn.onclick = () => {
-        state.showSourceBar = !state.showSourceBar;
-        renderSourceBar();
-        manualBtn.classList.toggle("active", state.showSourceBar);
+      if (state.isAdmin) {
+        const manualBtn = document.createElement("button");
+        manualBtn.className = `chip ${state.showSourceBar ? "active" : ""}`;
+        manualBtn.style.marginLeft = "10px";
         manualBtn.textContent = state.showSourceBar ? "Hide Servers" : "Browse Servers";
-      };
-      qBar.appendChild(manualBtn);
+        manualBtn.onclick = () => {
+          state.showSourceBar = !state.showSourceBar;
+          renderSourceBar();
+          manualBtn.classList.toggle("active", state.showSourceBar);
+          manualBtn.textContent = state.showSourceBar ? "Hide Servers" : "Browse Servers";
+        };
+        qBar.appendChild(manualBtn);
+      }
       const sep2 = document.createElement("span");
       sep2.className = "chip-label";
       sep2.style.marginLeft = "10px";
@@ -2379,7 +2422,7 @@
     const dot = $("serversNavDot");
     const badge = $("serversNavBadge");
     if (!btn || !dot || !badge) return;
-    if (!state.apiReady || !state.sites.length) {
+    if (!state.apiReady || !state.isAdmin || !state.sites.length) {
       dot.hidden = true;
       badge.hidden = true;
       btn.title = "Servers";
@@ -2508,10 +2551,10 @@
         try {
           await apiJson("/api/sites/override", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...adminHeaders() },
             body: JSON.stringify({ id: s.id, baseUrl: nextUrl })
           });
-          state.sites = (await apiJson("/api/sites")).sites || state.sites;
+          state.sites = (await apiJson("/api/sites", { headers: adminHeaders() })).sites || state.sites;
           $("serversStatus").textContent = `Saved ${s.name} URL. Checking status…`;
           renderSourceBar();
           await pingSingleServer(s.id, s.name);
@@ -2536,11 +2579,11 @@
   }
 
   async function pingSingleServer(siteId, siteName = "") {
-    if (!state.apiReady || !siteId) return;
+    if (!state.apiReady || !state.isAdmin || !siteId) return;
     state.sitePingingIds[siteId] = true;
     renderServerConfigModal();
     try {
-      const data = await apiJson(`/api/sites/ping?id=${encodeURIComponent(siteId)}`);
+      const data = await apiJson(`/api/sites/ping?id=${encodeURIComponent(siteId)}`, { headers: adminHeaders() });
       const res = (data.results || [])[0];
       if (res) {
         state.sitePings[res.id] = res;
@@ -2559,7 +2602,7 @@
   }
 
   async function pingAllServers(opts = {}) {
-    if (!state.apiReady || state.sitePingsLoading) return;
+    if (!state.apiReady || !state.isAdmin || state.sitePingsLoading) return;
     const silent = Boolean(opts && opts.silent);
     state.sitePingsLoading = true;
     const btn = $("pingServersBtn");
@@ -2575,7 +2618,7 @@
       renderServerConfigModal();
     }
     try {
-      const data = await apiJson("/api/sites/ping");
+      const data = await apiJson("/api/sites/ping", { headers: adminHeaders() });
       const results = data.results || [];
       for (const r of results) state.sitePings[r.id] = r;
       state.sitePingsAt = Date.now();
@@ -2803,6 +2846,7 @@
     });
     $("openCatalogBtn").onclick = openCatalogManager;
     $("openServersBtn").onclick = () => {
+      if (!state.isAdmin) return;
       $("serversStatus").textContent = "";
       renderServerConfigModal();
       $("serversModal").hidden = false;
@@ -3247,8 +3291,8 @@
     try { history.replaceState({ tsType: "root" }, ""); } catch {}
     pushBrowseState(false);
     await loadActiveSource();
-    // Auto-check configured servers in background so sidebar & modal show Active / Not Active immediately
-    if (state.apiReady) {
+    // Auto-check configured servers in background for owner/admin only
+    if (state.apiReady && state.isAdmin) {
       pingAllServers({ silent: true });
     }
   });

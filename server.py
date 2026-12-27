@@ -18,6 +18,7 @@ import codecs
 import concurrent.futures
 import difflib
 import hashlib
+import hmac
 import html as html_mod
 import ipaddress
 import json
@@ -2195,13 +2196,25 @@ STOP_WORDS = {"the", "a", "an", "of", "and", "in", "on", "to", "for", "with", "d
 
 def _title_tokens(s: str) -> set[str]:
     cleaned = re.sub(r"[^a-z0-9\s]", " ", (s or "").lower())
-    return {tok for tok in cleaned.split() if len(tok) >= 2 and tok not in STOP_WORDS}
+    return {tok for tok in cleaned.split() if (len(tok) >= 2 or tok.isdigit()) and tok not in STOP_WORDS}
 
 
 _TITLE_HEAD_CUT_RX = re.compile(
-    r"(?:\s*[\(\[\{\|]|\b(?:19\d{2}|20\d{2}|web[\s._-]?dl|web[\s._-]?rip|bluray|blu[\s._-]?ray|hdrip|brrip|dvdrip|hdtc|hdts|camrip|4k|uhd|2160p|1080p|720p|480p|360p|hindi|tamil|telugu|malayalam|kannada|english|dual[\s._-]?audio|multi[\s._-]?audio|season[\s._-]*\d+|s\d{1,2}(?:e\d{1,2})?|dd5\.1|ddp5\.1|hevc|x264|x265|10bit|esub|org|uncut|remastered|remux|hdr10?|ds4k)\b)",
+    r"(?:\s*[\(\[\{\|]|\b(?:19\d{2}|20\d{2}|web[\s._-]?dl|web[\s._-]?rip|bluray|blu[\s._-]?ray|hdrip|brrip|dvdrip|hdtc|hdts|camrip|4k|uhd|2160p|1080p|720p|480p|360p|hindi|tamil|telugu|malayalam|kannada|english|urdu|japanese|korean|dual[\s._-]?audio|multi[\s._-]?audio|season[\s._-]*\d+|s\d{1,2}(?:e\d{1,2})?|ep(?:isode)?[\s._-]*\d+|dd5\.1|ddp5\.1|hevc|x264|x265|10bit|esubs?|org|uncut|remastered|remux|hdr10?|ds4k|complete|batch|www\.\S+)\b)",
     re.I,
 )
+
+_SERIES_HEAD_NOISE = {
+    "season", "seasons", "complete", "series", "web", "tv", "show", "all",
+    "episode", "episodes", "ep", "eps", "pack", "combined", "full", "vol",
+    "volume", "part", "pt", "nf", "amzn", "netflix", "prime", "hotstar",
+    "jiocinema", "sony", "zee5", "hd", "download", "dubbed", "subbed",
+}
+
+_SEQUEL_NUM_TOKENS = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
+    "one", "two", "three", "four", "five", "ii", "iii", "iv", "vi",
+}
 
 
 def _extract_title_head(raw: str) -> str:
@@ -2210,7 +2223,25 @@ def _extract_title_head(raw: str) -> str:
     m = _TITLE_HEAD_CUT_RX.search(s)
     if m and m.start() > 0:
         s = s[: m.start()]
+    elif m and m.start() == 0:
+        # Handle numeric-only titles like "2012.2009.1080p.mkv" or "1917.2019.1080p.mkv"
+        m2 = _TITLE_HEAD_CUT_RX.search(s, m.end())
+        if m2 and m2.start() > 0:
+            s = s[: m2.start()]
     return re.sub(r"\s+", " ", s).strip()
+
+
+def _parse_year_bounds(target_year: str | None) -> tuple[int | None, int | None, bool]:
+    raw = str(target_year or "").strip()
+    if not raw:
+        return None, None, False
+    yrs = [int(y) for y in YEAR_RX.findall(raw)]
+    if not yrs:
+        return None, None, False
+    ongoing = bool(re.search(r"[-–—]\s*$", raw))
+    if len(yrs) >= 2:
+        return yrs[0], yrs[-1], ongoing
+    return yrs[0], (None if ongoing else yrs[0]), ongoing
 
 
 def _match_score(entry_title: str, target_title: str, target_year: str | None, is_series: bool = False) -> int:
@@ -2232,29 +2263,45 @@ def _match_score(entry_title: str, target_title: str, target_year: str | None, i
     if ratio < 0.7:
         return 0
 
-    # Strict title-head check so "Devil in Dune (2021)" or "Dune: Prophecy" never matches "Dune (2021)"
+    # Strict title-head check for BOTH movies and series so:
+    # - "Devil in Dune (2021)" never matches "Dune (2021)"
+    # - "Black Clover: Sword of the Wizard King" / "Dark Matter" / "The Dark Knight" never match "Black Clover" / "Dark"
+    # - "Spider-Man: Brand New (2026)" never matches "Spider-Man: Brand New Day (2026)"
+    # - "Dhurandhar (2025)" never matches "Dhurandhar 2 (2026)"
     head_tokens = _title_tokens(_extract_title_head(et_raw))
+    if is_series and head_tokens:
+        head_tokens = {tok for tok in head_tokens if not (tok in _SERIES_HEAD_NOISE and tok not in tt)}
     extra = head_tokens - tt
-    if not is_series and head_tokens:
-        # Allow "Part One" / "Part 1" suffix only when target has no part/number
+    if head_tokens:
+        missing = tt - head_tokens
+        # Never drop a sequel digit/roman numeral that is part of the target title
+        if any(tok in _SEQUEL_NUM_TOKENS for tok in missing):
+            return 0
+        # For <= 5-token titles, require all core target tokens to be present in the title head
+        if len(tt) <= 5 and missing:
+            return 0
+        if len(tt) > 5 and (len(tt - missing) / len(tt)) < 0.8:
+            return 0
+        # Allow "Part One" / "Part 1" alias only for movies when target has no part/number
         allowed_part_one = {"part", "one", "1", "pt", "i"}
-        target_has_num = any(tok in {"1", "2", "3", "4", "5", "6", "one", "two", "three", "four", "part"} for tok in tt)
-        is_part_one_alias = (not target_has_num) and extra and extra.issubset(allowed_part_one) and ("one" in extra or "1" in extra or "i" in extra)
+        target_has_num = any(tok in _SEQUEL_NUM_TOKENS or tok == "part" for tok in tt)
+        is_part_one_alias = (not is_series) and (not target_has_num) and extra and extra.issubset(allowed_part_one) and ("one" in extra or "1" in extra or "i" in extra)
         if extra and not is_part_one_alias:
             return 0
 
-    # Strict year check: reject obvious sequels/remakes from a different year (> 1 yr gap)
-    ym = YEAR_RX.search(et_raw)
-    if target_year:
-        if target_year in et_raw:
-            year_bonus = 40
-        elif ym:
-            try:
-                if abs(int(ym.group(1)) - int(target_year)) > 1:
-                    return 0
-            except Exception:
-                pass
-            year_bonus = -10
+    # Strict year check: supports single year for movies and year ranges ("2017–2020", "2019–") for series
+    y_start, y_end, ongoing = _parse_year_bounds(target_year)
+    all_entry_yrs = [int(y) for y in YEAR_RX.findall(et_raw)]
+    if y_start is not None:
+        if any(
+            (y >= y_start - 1 and (ongoing or (y_end is not None and y <= y_end + 1)))
+            if is_series
+            else (abs(y - y_start) <= 1)
+            for y in all_entry_yrs
+        ):
+            year_bonus = 40 if (y_start in all_entry_yrs) else -10
+        elif all_entry_yrs:
+            return 0
         else:
             year_bonus = 0
     else:
@@ -3136,7 +3183,7 @@ def find_best_working_stream(
     Supports movies AND exact series season/episode matching (skipping batch zips).
     Cached 10 minutes per (url, season, episode, only_1080, strict_1080, prefer_light).
     """
-    ck = f"play_best_v2:{url}:{1 if only_1080 else 0}:{1 if strict_1080 else 0}:{1 if prefer_light else 0}:s{season or 0}e{episode or 0}"
+    ck = f"play_best_v3:{url}:{1 if only_1080 else 0}:{1 if strict_1080 else 0}:{1 if prefer_light else 0}:s{season or 0}e{episode or 0}"
     cached = cache.get(ck)
     if cached is not None:
         return cached
@@ -3212,10 +3259,19 @@ def find_best_working_stream(
                 fn = (st.get("fileName") or "").lower()
                 if is_ep_query and not _matches_episode_file(fn):
                     continue
-                if title and not is_target_series and st.get("fileName"):
-                    # Verify resolved filename actually matches the requested movie (blocks "Devil in Dune" etc.)
+                if title and st.get("fileName"):
+                    # Verify resolved filename actually matches the requested movie OR series (blocks "Devil in Dune", "Black Clover: Sword of the Wizard King" movie for series, etc.)
                     raw_fn = str(st.get("fileName") or "")
-                    if _match_score(raw_fn, title, year, is_series=False) == 0:
+                    if _match_score(raw_fn, title, year, is_series=is_target_series) == 0:
+                        continue
+                if is_ep_query and st.get("fileName"):
+                    raw_fn = str(st.get("fileName") or "")
+                    has_ep_marker = bool(
+                        _EP_FILE_RX.search(raw_fn)
+                        or SEASON_RX.search(raw_fn)
+                        or re.search(r"\b(?:ep(?:isode)?|e)\s*0*\d+\b", raw_fn, re.I)
+                    )
+                    if not has_ep_marker:
                         continue
                 if only_1080 and not (
                     "1080p" in fn
@@ -3490,8 +3546,8 @@ def resolve_batch_working(
                 continue
             if only_1080 and re.search(r"\b(2160p|4k|uhd|480p|720p)\b", fname, re.I) and "1080p" not in fname:
                 continue
-            if target_title and not is_series and st.get("fileName"):
-                if _match_score(str(st.get("fileName") or ""), target_title, target_year, is_series=False) == 0:
+            if target_title and st.get("fileName"):
+                if _match_score(str(st.get("fileName") or ""), target_title, target_year, is_series=is_series) == 0:
                     continue
             enriched = dict(st)
             enriched["serverName"] = srv.get("name") or srv.get("source") or "Stream"
@@ -3634,8 +3690,39 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Range")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Range, X-Admin-Key")
         self.end_headers()
+
+    def _is_local_direct_client(self) -> bool:
+        """True only for direct PC/home-LAN connections (never Render/reverse-proxy traffic)."""
+        if os.environ.get("RENDER") or os.environ.get("RENDER_EXTERNAL_URL"):
+            return False
+        if self.headers.get("X-Forwarded-For") or self.headers.get("Forwarded") or self.headers.get("CF-Connecting-IP"):
+            return False
+        raw_ip = (self.client_address[0] if self.client_address else "").strip()
+        if not raw_ip:
+            return False
+        try:
+            ip = ipaddress.ip_address(raw_ip)
+            return bool(ip.is_loopback or ip.is_private)
+        except Exception:
+            return raw_ip in ("127.0.0.1", "::1")
+
+    def _is_admin_request(self) -> bool:
+        """Owner-only access for Servers panel / domain overrides.
+        - Local PC / home Wi-Fi (no proxy headers, not Render): allowed directly.
+        - Deployed site (Render/public): requires ADMIN_KEY env var via X-Admin-Key header (or ?adminKey=).
+        """
+        if self._is_local_direct_client():
+            return True
+        configured_key = os.environ.get("ADMIN_KEY", "").strip()
+        if not configured_key:
+            return False
+        supplied = (self.headers.get("X-Admin-Key") or "").strip()
+        if not supplied:
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            supplied = (qs.get("adminKey") or [""])[0].strip()
+        return bool(supplied) and hmac.compare_digest(supplied, configured_key)
 
     def _is_same_origin_post(self) -> bool:
         """Blocks cross-site browser POSTs; non-browser callers allowed only from loopback."""
@@ -3662,6 +3749,8 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
             return self._send_json({"error": "Content-Type must be application/json"}, 415)
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/api/sites/override":
+            if not self._is_admin_request():
+                return self._send_json({"error": "Admin access required"}, 403)
             try:
                 body = self._read_json_body() or {}
                 sid = str(body.get("id") or "").strip()
@@ -3784,11 +3873,14 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
         if path == "/api/health":
             sites = load_sites()
             port = self.server.server_port
-            ips = get_lan_ips()
+            is_admin = self._is_admin_request()
+            ips = get_lan_ips() if is_admin else []
             return self._send_json({
                 "ok": True,
+                "isAdmin": is_admin,
+                "adminKeyConfigured": bool(os.environ.get("ADMIN_KEY", "").strip()),
                 "sitesCount": len(sites),
-                "sitesSource": str(sites_source() or ""),
+                "sitesSource": str(sites_source() or "") if is_admin else "",
                 "port": port,
                 "lanUrls": [f"http://{ip}:{port}" for ip in ips],
                 "vlcAvailable": bool(VLC_BIN),
@@ -3796,22 +3888,25 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
             })
 
         if path == "/api/sites":
-            overrides = load_domain_overrides()
+            is_admin = self._is_admin_request()
+            overrides = load_domain_overrides() if is_admin else {}
             sites = [
                 {
                     "id": s["id"],
                     "name": s["name"],
-                    "baseUrl": s["baseUrl"],
+                    "baseUrl": s["baseUrl"] if is_admin else "",
                     "lists": [l["title"] for l in (s.get("lists") or [])],
                     "searchType": s.get("searchType", "html"),
                     "pageFormat": s.get("pageFormat", "html"),
-                    "overridden": s["id"] in overrides,
+                    "overridden": (s["id"] in overrides) if is_admin else False,
                 }
                 for s in load_sites()
             ]
             return self._send_json({"sites": sites})
 
         if path == "/api/sites/ping":
+            if not self._is_admin_request():
+                return self._send_json({"error": "Admin access required"}, 403)
             only_id = (qs.get("id") or [""])[0].strip().lower()
             all_sites = load_sites()
             sites = [s for s in all_sites if s["id"].lower() == only_id] if only_id else all_sites
