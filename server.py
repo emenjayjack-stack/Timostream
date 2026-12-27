@@ -3373,7 +3373,7 @@ def find_best_working_stream(
         year = meta.get("year")
         is_target_series = is_ep_query or meta.get("mediaType") == "series"
         sites = load_sites()
-        order = {"netmirror": 0, "movies4u": 1, "moviesdrive": 2, "4khdhub": 3, "extramovies": 4, "hdhub4u": 5, "katmoviehd": 6, "vegamovies": 7, "mkvhub": 8, "moviesflixmax": 9} if is_ep_query else {"netmirror": 0, "moviesdrive": 1, "4khdhub": 2, "movies4u": 3, "extramovies": 4, "hdhub4u": 5, "katmoviehd": 6, "vegamovies": 7, "mkvhub": 8, "moviesflixmax": 9}
+        order = {"netmirror": 0, "movies4u": 1, "moviesdrive": 2, "4khdhub": 3, "extramovies": 4, "hdhub4u": 5, "katmoviehd": 6, "vegamovies": 7, "mkvhub": 8} if is_ep_query else {"netmirror": 0, "moviesdrive": 1, "4khdhub": 2, "movies4u": 3, "extramovies": 4, "hdhub4u": 5, "katmoviehd": 6, "vegamovies": 7, "mkvhub": 8}
         sites.sort(key=lambda s: order.get(s["id"], 10))
 
         def race_site(site: dict[str, Any]) -> dict[str, Any] | None:
@@ -3803,7 +3803,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
         """
         if self._is_local_direct_client():
             return True
-        configured_key = os.environ.get("ADMIN_KEY", "").strip() or "timo-admin-6767"
+        configured_key = os.environ.get("ADMIN_KEY", "").strip()
         if not configured_key:
             return False
         supplied = (self.headers.get("X-Admin-Key") or "").strip()
@@ -3966,7 +3966,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
             return self._send_json({
                 "ok": True,
                 "isAdmin": is_admin,
-                "adminKeyConfigured": bool(os.environ.get("ADMIN_KEY", "").strip() or "timo-admin-6767"),
+                "adminKeyConfigured": bool(os.environ.get("ADMIN_KEY", "").strip()),
                 "sitesCount": len(sites),
                 "sitesSource": str(sites_source() or "") if is_admin else "",
                 "port": port,
