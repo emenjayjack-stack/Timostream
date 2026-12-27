@@ -65,8 +65,8 @@
     activeStreams: [],
     all1080LoadedFor: "",
     all1080Loading: false,
-    // Playback state for live ffmpeg fragmented MP4 seeking + audio tracks
-    playbackMode: "remux", // "remux" | "transcode" | "proxy" | "direct"
+    // Playback state (Direct CDN first on desktop/non-iOS with automatic proxy -> remux -> transcode fallback)
+    playbackMode: IS_IOS_SAFARI ? "remux" : "direct", // "direct" | "proxy" | "remux" | "transcode"
     currentStreamObj: null,
     mediaDuration: 0,
     seekOffset: 0,
@@ -736,7 +736,7 @@
     $("heroPlayBtn").onclick = () => {
       if (topStream) {
         if (state.defaultPlayer === "vlc") launchVlc(topStream, hero.title);
-        else openPlayer(hero, [topStream], 0, "remux");
+        else openPlayer(hero, [topStream], 0);
       } else {
         autoPlayBest1080(hero);
       }
@@ -1293,7 +1293,7 @@
           launchVlc(s, item.title);
         } else {
           $("detailModal").hidden = true;
-          openPlayer(item, streams, idx, "remux");
+          openPlayer(item, streams, idx);
         }
       };
       acts.appendChild(playBtn);
@@ -1622,7 +1622,7 @@
         scheduleNextEpPrewarm(meta, epObj);
         return;
       }
-      openPlayer(epItem, working, 0, "remux");
+      openPlayer(epItem, working, 0);
       updateSeriesPlayerControls();
       scheduleNextEpPrewarm(meta, epObj);
     } catch (e) {
@@ -1650,7 +1650,7 @@
       if (state.defaultPlayer === "vlc") {
         await launchVlc(streams[0], item.title);
       } else {
-        openPlayer(item, streams, 0, "remux");
+        openPlayer(item, streams, 0);
       }
       return;
     }
@@ -1715,7 +1715,7 @@
         }, 1600);
         return;
       }
-      openPlayer(item, working, 0, "remux");
+      openPlayer(item, working, 0);
     } catch (e) {
       stopStreamTimer();
       if (reqId !== state.playRequestId || $("playerModal").hidden) return;
@@ -2128,7 +2128,7 @@
     } catch {}
   }
 
-  function openPlayer(item, streams, streamIdx, mode = "remux") {
+  function openPlayer(item, streams, streamIdx, mode = (IS_IOS_SAFARI ? "remux" : "direct")) {
     const list = streams && streams.length ? streams : getPlayableCatalogStreams(item);
     const stream = list[streamIdx] || list[0];
     if (!stream) {
@@ -2141,6 +2141,7 @@
     state.currentStreamObj = stream;
     state.playbackMode = mode;
     state._triedProxyFallback = false;
+    state._triedRemuxFallback = false;
     state._triedTranscodeFallback = false;
     state.audioIdx = 0;
     state.seekOffset = 0;
@@ -2252,6 +2253,7 @@
         state.selectedStreamIdx = idx;
         state.currentStreamObj = s;
         state._triedProxyFallback = false;
+        state._triedRemuxFallback = false;
         state._triedTranscodeFallback = false;
         syncStreamSelectOptions();
         renderSettings1080List();
@@ -2990,8 +2992,8 @@
     video.onerror = () => {
       if (!state.currentStreamObj) return;
       const s = state.currentStreamObj;
-      // Step 1: If direct CDN MP4 failed (CORS/Referer), try Range-capable HTTP proxy first
-      if (state.playbackMode === "remux" && !state._triedProxyFallback && s.proxyUrl && ($("videoEl").currentSrc || "").indexOf("/api/") === -1) {
+      // Step 1: If direct CDN failed (CORS/Referer/block), try Range-capable HTTP proxy (no ffmpeg)
+      if ((state.playbackMode === "direct" || (state.playbackMode === "remux" && ($("videoEl").currentSrc || "").indexOf("/api/") === -1)) && !state._triedProxyFallback && s.proxyUrl) {
         state._triedProxyFallback = true;
         showBadge("Retrying via Range proxy…");
         state.playbackMode = "proxy";
@@ -2999,10 +3001,19 @@
         startStreamAt(currentPlaybackTime());
         return;
       }
-      // Step 2: Otherwise fall back to H.264 Main L4.1 + 48kHz AAC transcode
+      // Step 2: If direct/proxy container isn't playable, try live ffmpeg Web Remux (MP4)
+      if ((state.playbackMode === "direct" || state.playbackMode === "proxy") && !state._triedRemuxFallback && s.streamUrl) {
+        state._triedRemuxFallback = true;
+        showBadge("Retrying in Web Remux (MP4)…");
+        state.playbackMode = "remux";
+        $("playbackModeSelect").value = "remux";
+        startStreamAt(currentPlaybackTime());
+        return;
+      }
+      // Step 3: Otherwise fall back to H.264 Main L4.1 + 48kHz AAC transcode
       if (state.playbackMode !== "transcode" && !state._triedTranscodeFallback && s.streamUrl) {
         state._triedTranscodeFallback = true;
-        showBadge("Retrying in H.264 Safari mode…");
+        showBadge("Retrying in H.264 mode…");
         state.playbackMode = "transcode";
         $("playbackModeSelect").value = "transcode";
         startStreamAt(currentPlaybackTime());

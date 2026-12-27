@@ -13,9 +13,9 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <meta name="mobile-web-app-capable" content="yes" />
   <title>TimoStream Web</title>
-  <link rel="stylesheet" href="./styles.css?v=20261227-adm1" />
+  <link rel="stylesheet" href="./styles.css?v=20261227-dir1" />
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js" defer></script>
-  <script src="./app.js?v=20261227-adm1" defer></script>
+  <script src="./app.js?v=20261227-dir1" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -236,10 +236,10 @@
       <label class="settings-row">
         <span>Playback Mode</span>
         <select id="playbackModeSelect">
-          <option value="remux" selected>Web Remux (MP4 — Best for Edge/Safari)</option>
-          <option value="transcode">Force H.264 Transcode (HEVC Fix)</option>
+          <option value="direct" selected>Direct CDN URL (Fastest — Auto-Fallback)</option>
           <option value="proxy">HTTP Proxy (Raw)</option>
-          <option value="direct">Direct CDN URL</option>
+          <option value="remux">Web Remux (MP4 — Safari/MKV Fix)</option>
+          <option value="transcode">Force H.264 Transcode (HEVC Fix)</option>
         </select>
       </label>
       <label class="settings-row" id="audioTrackRow" hidden>
