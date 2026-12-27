@@ -4,7 +4,7 @@
   const STORAGE_FILTER = "timostream_web_filter_v1";
   const STORAGE_QUALITY_MODE = "timostream_web_quality_mode_v1"; // "1080_only" | "max_1080" | "all"
   const STORAGE_PLAYER_MODE = "timostream_web_player_mode_v3";
-  const STORAGE_AUTOPLAY = "timostream_web_autoplay_v1";
+  const STORAGE_AUTOPLAY = "timostream_web_autoplay_v2";
   const STORAGE_SOURCE = "timostream_web_source_v1";
   const STORAGE_ADMIN_KEY = "timostream_admin_key_v1";
 
@@ -58,7 +58,7 @@
     genreFilter: "All",
     qualityMode: localStorage.getItem(STORAGE_QUALITY_MODE) || "1080_only",
     defaultPlayer: localStorage.getItem(STORAGE_PLAYER_MODE) || (IS_MOBILE_DEVICE ? "vlc" : "browser"),
-    autoPlayClick: localStorage.getItem(STORAGE_AUTOPLAY) !== "0",
+    autoPlayClick: localStorage.getItem(STORAGE_AUTOPLAY) === "1",
     playRequestId: 0,
     selectedItem: null,
     selectedStreamIdx: 0,
@@ -697,8 +697,8 @@
       sep2.textContent = "Click:";
       qBar.appendChild(sep2);
       [
-        { val: true, label: "Auto-Play Best 1080p" },
-        { val: false, label: "Open Details" }
+        { val: false, label: "Show Links (App Style)" },
+        { val: true, label: "Auto-Play Best 1080p" }
       ].forEach((opt) => {
         const btn = document.createElement("button");
         btn.className = `chip ${state.autoPlayClick === opt.val ? "active" : ""}`;
@@ -732,13 +732,15 @@
     $("heroDesc").textContent = hero.description || "";
     $("heroPlayBtn").textContent = topStream
       ? (state.defaultPlayer === "vlc" ? "Play in VLC" : "Play Now")
-      : (state.autoPlayClick ? "Play Best 1080p" : "Find 1080p Streams");
+      : (state.autoPlayClick ? "Play Best 1080p" : "View Working Links");
     $("heroPlayBtn").onclick = () => {
       if (topStream) {
         if (state.defaultPlayer === "vlc") launchVlc(topStream, hero.title);
         else openPlayer(hero, [topStream], 0);
-      } else {
+      } else if (state.autoPlayClick) {
         autoPlayBest1080(hero);
+      } else {
+        openDetail(hero);
       }
     };
     const vlcBtn = $("heroVlcBtn");
@@ -1859,66 +1861,99 @@
         return;
       }
 
-      // Auto-verify ONLY working 1080p links by default (and ALWAYS strictly on South Movies tab)!
+      // App-style verified links list: scan ALL qualities (4K, 1080p, 720p, 480p) across all servers,
+      // except South Movies tab which remains strictly 1080p verified only.
       const strictSouth1080 = isSouthItem(item) || state.catalogTab === "south";
-      if (strictSouth1080 || state.qualityMode === "1080_only") {
-        list.innerHTML = '<p class="loading-note">Verifying working 1080p links in parallel (skipping dead / Turnstile links)…</p>';
-        const batchRes = await apiJson("/api/resolve-batch", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            servers: allServers,
-            only1080: true,
-            maxCheck: 18,
-            preferLight: IS_IOS_SAFARI,
-            title: data.title || item.title || "",
-            year: data.year || item.year || "",
-            isSeries: isSeriesItem(item)
-          })
-        });
-        const working = batchRes.streams || [];
-        list.innerHTML = "";
+      const scanOnly1080 = strictSouth1080;
+      list.innerHTML = `<p class="loading-note">Scanning all servers for verified working ${scanOnly1080 ? "1080p " : "4K / 1080p / 720p "}links…</p>`;
+      const batchRes = await apiJson("/api/resolve-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          servers: allServers,
+          only1080: scanOnly1080,
+          maxCheck: 14,
+          preferLight: IS_IOS_SAFARI,
+          title: data.title || item.title || "",
+          year: data.year || item.year || "",
+          isSeries: isSeriesItem(item)
+        })
+      });
+      const working = batchRes.streams || [];
+      list.innerHTML = "";
 
-        const note = document.createElement("div");
-        note.className = "modal-note";
-        note.style.marginBottom = "8px";
-        const skipTxt = batchRes.skippedChallenge ? ` · skipped ${batchRes.skippedChallenge} Turnstile link(s)` : "";
-        note.textContent = working.length
-          ? `Showing ${working.length} verified working 1080p link(s) (checked ${batchRes.checkedCount} mirror(s)${skipTxt}).`
-          : `No verified working 1080p links found (checked ${batchRes.checkedCount} mirror(s)${skipTxt}).`;
-        list.appendChild(note);
+      const note = document.createElement("div");
+      note.className = "modal-note";
+      note.style.marginBottom = "8px";
+      const skipTxt = batchRes.skippedChallenge ? ` · skipped ${batchRes.skippedChallenge} Turnstile link(s)` : "";
+      note.textContent = working.length
+        ? `Found ${working.length} verified working link(s) across servers (checked ${batchRes.checkedCount} mirror(s)${skipTxt}). Tap any link to play:`
+        : `No verified working links found (checked ${batchRes.checkedCount} mirror(s)${skipTxt}).`;
+      list.appendChild(note);
 
-        if (working.length) {
-          if (working.length > 1) {
-            const vlcPlBtn = document.createElement("button");
-            vlcPlBtn.type = "button";
-            vlcPlBtn.className = "btn btn-vlc btn-sm";
-            vlcPlBtn.style.marginBottom = "10px";
-            vlcPlBtn.textContent = `Open All ${working.length} Links in VLC (Playlist)`;
-            vlcPlBtn.onclick = () => launchVlc(working[0], data.title || item.title, working);
-            list.appendChild(vlcPlBtn);
-          }
-          const cardsWrap = document.createElement("div");
-          cardsWrap.className = "stream-list";
-          cardsWrap.style.marginTop = "0";
-          renderStreamCards(cardsWrap, item, working);
-          list.appendChild(cardsWrap);
+      if (working.length) {
+        const qOf = (s) => {
+          const hay = `${s.quality || ""} ${s.fileName || ""} ${s.serverName || ""}`;
+          if (/\b(2160p|4k|uhd)\b/i.test(hay)) return "4K";
+          if (/\b1080p\b/i.test(hay)) return "1080p";
+          if (/\b720p\b/i.test(hay)) return "720p";
+          if (/\b480p\b/i.test(hay)) return "480p";
+          return "Other";
+        };
+        const filterRow = document.createElement("div");
+        filterRow.className = "chip-bar";
+        filterRow.style.marginBottom = "10px";
+        const cardsWrap = document.createElement("div");
+        cardsWrap.className = "stream-list";
+        cardsWrap.style.marginTop = "0";
+        const vlcPlBtn = document.createElement("button");
+        vlcPlBtn.type = "button";
+        vlcPlBtn.className = "btn btn-vlc btn-sm";
+        vlcPlBtn.style.marginBottom = "10px";
+
+        const filters = ["All", "4K", "1080p", "720p", "480p"].filter(
+          (f) => f === "All" || working.some((s) => qOf(s) === f)
+        );
+        let activeF = "All";
+        const paintFiltered = () => {
+          const shown = activeF === "All" ? working : working.filter((s) => qOf(s) === activeF);
+          filterRow.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.qf === activeF));
+          vlcPlBtn.hidden = shown.length < 2;
+          vlcPlBtn.textContent = `Open All ${shown.length} Links in VLC (Playlist)`;
+          vlcPlBtn.onclick = () => launchVlc(shown[0], data.title || item.title, shown);
+          renderStreamCards(cardsWrap, item, shown);
+        };
+        if (filters.length > 1) {
+          filters.forEach((f) => {
+            const cnt = f === "All" ? working.length : working.filter((s) => qOf(s) === f).length;
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = `chip${f === activeF ? " active" : ""}`;
+            chip.dataset.qf = f;
+            chip.textContent = `${f} (${cnt})`;
+            chip.onclick = () => {
+              activeF = f;
+              paintFiltered();
+            };
+            filterRow.appendChild(chip);
+          });
+          list.appendChild(filterRow);
         }
+        list.appendChild(vlcPlBtn);
+        list.appendChild(cardsWrap);
+        paintFiltered();
+      }
 
-        if (!strictSouth1080) {
-          const showRawBtn = document.createElement("button");
-          showRawBtn.className = "btn btn-ghost btn-sm";
-          showRawBtn.style.marginTop = "12px";
-          showRawBtn.textContent = "Show unchecked mirrors manually";
-          showRawBtn.onclick = () => {
-            list.innerHTML = "";
-            renderRawMirrors(list, item, allServers);
-          };
-          list.appendChild(showRawBtn);
-        }
-      } else {
-        list.innerHTML = "";
-        renderRawMirrors(list, item, allServers);
+      if (!strictSouth1080) {
+        const showRawBtn = document.createElement("button");
+        showRawBtn.className = "btn btn-ghost btn-sm";
+        showRawBtn.style.marginTop = "12px";
+        showRawBtn.textContent = "Show unchecked mirrors manually";
+        showRawBtn.onclick = () => {
+          list.innerHTML = "";
+          renderRawMirrors(list, item, allServers);
+        };
+        list.appendChild(showRawBtn);
       }
     } catch (e) {
       list.innerHTML = `<p class="modal-note">Could not load details: ${e.message}</p>`;

@@ -3752,7 +3752,7 @@ def resolve_batch_working(
 
     found: list[dict[str, Any]] = []
     if batch:
-        ex = concurrent.futures.ThreadPoolExecutor(max_workers=min(10, len(batch)))
+        ex = concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(batch)))
         futs = [ex.submit(resolve_one, srv) for srv in batch]
         try:
             for fut in concurrent.futures.as_completed(futs, timeout=max(4.0, float(deadline_sec))):
