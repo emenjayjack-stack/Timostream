@@ -30,6 +30,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -375,6 +377,7 @@ fun TimoStreamMobileApp() {
             when (current) {
                 is MobileScreen.Home -> {
                     MobileHomeScreen(
+                        activeSiteId = activeSiteId,
                         rows = rows.orEmpty(),
                         recents = recents,
                         progressMap = progressMap,
@@ -624,6 +627,7 @@ private fun MobileTopHeader(onRefresh: (() -> Unit)? = null) {
 
 @Composable
 private fun MobileHomeScreen(
+    activeSiteId: String,
     rows: List<Row>,
     recents: List<MediaEntry>,
     progressMap: Map<String, WatchProgress>,
@@ -633,6 +637,10 @@ private fun MobileHomeScreen(
     onRefresh: () -> Unit,
     onOpen: (MediaEntry) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val isSeriesTab = catTab == "series"
+
     val filteredRows = remember(rows, catTab) {
         rows.filter { r ->
             if (r.items.isEmpty()) return@filter false
@@ -647,7 +655,81 @@ private fun MobileHomeScreen(
     }
     val hero = filteredRows.firstOrNull()?.items?.firstOrNull()
 
+    val baseWallItems = remember(filteredRows, catTab) {
+        when (catTab) {
+            "series" -> filteredRows.firstOrNull()?.items.orEmpty()
+            else -> filteredRows.firstOrNull { !it.title.contains("series", ignoreCase = true) }?.items
+                ?: filteredRows.firstOrNull()?.items.orEmpty()
+        }
+    }
+
+    var extraWallItems by remember(activeSiteId, catTab) { mutableStateOf<List<MediaEntry>>(emptyList()) }
+    var nextPageToLoad by remember(activeSiteId, catTab) { mutableIntStateOf(2) }
+    var loadingMore by remember(activeSiteId, catTab) { mutableStateOf(false) }
+    var loadMoreFailed by remember(activeSiteId, catTab) { mutableStateOf(false) }
+    var reachedEnd by remember(activeSiteId, catTab) { mutableStateOf(false) }
+    var emptyStreak by remember(activeSiteId, catTab) { mutableIntStateOf(0) }
+
+    val allWallItems = remember(baseWallItems, extraWallItems) {
+        val seen = HashSet<String>()
+        val out = ArrayList<MediaEntry>(baseWallItems.size + extraWallItems.size)
+        for (it in baseWallItems) if (seen.add(it.url)) out.add(it)
+        for (it in extraWallItems) if (seen.add(it.url)) out.add(it)
+        out
+    }
+    val chunkedWall = remember(allWallItems) { allWallItems.chunked(3) }
+
+    fun loadNextPage() {
+        if (loadingMore || reachedEnd || baseWallItems.isEmpty()) return
+        loadingMore = true
+        loadMoreFailed = false
+        val page = nextPageToLoad
+        scope.launch {
+            try {
+                val more = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    Repo.loadLatestPage(page, isSeries = isSeriesTab)
+                }
+                if (more == null) {
+                    loadMoreFailed = true
+                    return@launch
+                }
+                val existing = allWallItems.mapTo(HashSet()) { it.url }
+                val freshUnique = more.filter { existing.add(it.url) }
+                if (freshUnique.isEmpty()) {
+                    emptyStreak++
+                    if (emptyStreak >= 2 || more.isEmpty()) {
+                        reachedEnd = true
+                    } else {
+                        nextPageToLoad = page + 1
+                    }
+                } else {
+                    emptyStreak = 0
+                    extraWallItems = extraWallItems + freshUnique
+                    nextPageToLoad = page + 1
+                }
+            } catch (_: Exception) {
+                loadMoreFailed = true
+            } finally {
+                loadingMore = false
+            }
+        }
+    }
+
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount > 3 && lastVisible >= info.totalItemsCount - 3
+        }
+    }
+    LaunchedEffect(shouldLoadMore, nextPageToLoad, activeSiteId, catTab, baseWallItems.size) {
+        if (shouldLoadMore && !loadingMore && !reachedEnd && !loadMoreFailed && baseWallItems.isNotEmpty()) {
+            loadNextPage()
+        }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -799,6 +881,76 @@ private fun MobileHomeScreen(
                             modifier = Modifier.width(116.dp),
                             onClick = { onOpen(entry) }
                         )
+                    }
+                }
+            }
+        }
+
+        if (chunkedWall.isNotEmpty()) {
+            item(key = "endless_heading") {
+                SectionHeading(
+                    if (isSeriesTab) "More Web Series (${allWallItems.size}+)"
+                    else "More Movies (${allWallItems.size}+)"
+                )
+            }
+            items(
+                count = chunkedWall.size,
+                key = { rIdx -> "wall_${activeSiteId}_${catTab}_$rIdx" }
+            ) { rIdx ->
+                val rowItems = chunkedWall[rIdx]
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    for (entry in rowItems) {
+                        MobilePosterTile(
+                            entry = entry,
+                            progress = progressMap[entry.url]?.fraction ?: 0f,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onOpen(entry) }
+                        )
+                    }
+                    repeat(3 - rowItems.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+            item(key = "endless_footer") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when {
+                        loadingMore -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Accent,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text("Loading more titles…", color = TextMuted, fontSize = 12.5.sp)
+                            }
+                        }
+                        loadMoreFailed -> {
+                            OutlinedButton(onClick = { loadNextPage() }) {
+                                Text("Tap to load more", fontSize = 12.5.sp)
+                            }
+                        }
+                        reachedEnd -> {
+                            Text("End of catalog", color = TextMuted, fontSize = 12.sp)
+                        }
+                        else -> {
+                            OutlinedButton(onClick = { loadNextPage() }) {
+                                Text("Load more", fontSize = 12.5.sp)
+                            }
+                        }
                     }
                 }
             }

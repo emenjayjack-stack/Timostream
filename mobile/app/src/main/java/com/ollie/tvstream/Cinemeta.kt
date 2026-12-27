@@ -94,11 +94,12 @@ object Cinemeta {
         return true
     }
 
-    private fun parseMetas(root: JSONObject, defaultType: String = "movie"): List<MediaEntry> {
+    private fun parseMetas(root: JSONObject, defaultType: String = "movie", maxItems: Int = 60): List<MediaEntry> {
         val metas = root.optJSONArray("metas") ?: return emptyList()
-        val out = ArrayList<MediaEntry>(metas.length())
+        val out = ArrayList<MediaEntry>(minOf(metas.length(), maxItems))
         val seen = HashSet<String>()
         for (i in 0 until metas.length()) {
+            if (out.size >= maxItems) break
             val o = metas.optJSONObject(i) ?: continue
             val id = o.optString("imdb_id").ifBlank { o.optString("id") }
             if (!id.startsWith("tt")) continue
@@ -153,14 +154,27 @@ object Cinemeta {
 
     suspend fun loadMoreMovies(page: Int): List<MediaEntry> = withContext(Dispatchers.IO) {
         if (page < 2) return@withContext emptyList()
-        val skip = (page - 1) * 50
+        val skip = (page - 1) * 36
         val url = "$BASE/catalog/movie/top/skip=$skip.json"
         runCatching {
-            val items = parseMetas(fetchJson(url), "movie")
+            val items = parseMetas(fetchJson(url), "movie", maxItems = 48)
             Log.d(TAG, "cinemeta loadMore($url) -> ${items.size} items")
             items
         }.onFailure { e ->
             Log.d(TAG, "cinemeta loadMore($url) err: ${e.message}")
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun loadMoreSeries(page: Int): List<MediaEntry> = withContext(Dispatchers.IO) {
+        if (page < 2) return@withContext emptyList()
+        val skip = (page - 1) * 36
+        val url = "$BASE/catalog/series/top/skip=$skip.json"
+        runCatching {
+            val items = parseMetas(fetchJson(url), "series", maxItems = 48)
+            Log.d(TAG, "cinemeta loadMoreSeries($url) -> ${items.size} items")
+            items
+        }.onFailure { e ->
+            Log.d(TAG, "cinemeta loadMoreSeries($url) err: ${e.message}")
         }.getOrDefault(emptyList())
     }
 

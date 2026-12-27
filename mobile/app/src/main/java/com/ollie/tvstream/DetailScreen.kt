@@ -156,31 +156,46 @@ fun DetailScreen(
         }
 
         searchingOtherSites = true
+        val accumulated = ArrayList<ServerLink>(primaryCandidates)
+        val seenLiveUrls = primaryCandidates.mapTo(HashSet()) { it.url }
+        fun appendBatch(batch: List<ServerLink>) {
+            val fresh = synchronized(accumulated) {
+                val added = batch.filter { seenLiveUrls.add(it.url) }
+                if (added.isNotEmpty()) {
+                    accumulated.addAll(added)
+                    // Round-robin across source sites so fast sites show first without flooding.
+                    val bySite = LinkedHashMap<String, ArrayDeque<ServerLink>>()
+                    for (srv in accumulated.drop(primaryCandidates.size)) {
+                        bySite.getOrPut(srv.siteId ?: srv.source.orEmpty()) { ArrayDeque() }.addLast(srv)
+                    }
+                    val interleaved = buildList {
+                        while (bySite.values.any { it.isNotEmpty() }) {
+                            for (q in bySite.values) if (q.isNotEmpty()) add(q.removeFirst())
+                        }
+                    }.take(48)
+                    primaryCandidates + interleaved
+                } else null
+            }
+            if (fresh != null) {
+                scope.launch {
+                    mergedServers = fresh
+                    if (selectedSeason == null) {
+                        selectedSeason = fresh.mapNotNull { it.season }.minOrNull()
+                    }
+                }
+            }
+        }
         val extraRaw = runCatching {
             Repo.searchOtherSitesForServers(
                 title = expectedMovieTitle,
                 year = d.year,
                 primarySiteId = primarySiteId,
-                primaryUrl = entry.url
+                primaryUrl = entry.url,
+                onBatch = { batch -> appendBatch(batch) }
             )
         }.getOrDefault(emptyList())
+        appendBatch(extraRaw)
         searchingOtherSites = false
-        val seenUrls = primaryCandidates.mapTo(HashSet()) { it.url }
-        val extraDedup = extraRaw.filter { seenUrls.add(it.url) }
-        // Round-robin across source sites so every site's top server (e.g. ExtraMovies)
-        // is probed in the first Semaphore batch instead of waiting behind 20 older rows.
-        val bySite = LinkedHashMap<String, ArrayDeque<ServerLink>>()
-        for (srv in extraDedup) {
-            bySite.getOrPut(srv.siteId ?: srv.source.orEmpty()) { ArrayDeque() }.addLast(srv)
-        }
-        val extraUnique = buildList {
-            while (bySite.values.any { it.isNotEmpty() }) {
-                for (q in bySite.values) {
-                    if (q.isNotEmpty()) add(q.removeFirst())
-                }
-            }
-        }.take(48)
-        mergedServers = primaryCandidates + extraUnique
         if (selectedSeason == null) {
             selectedSeason = mergedServers.mapNotNull { it.season }.minOrNull()
         }
@@ -204,7 +219,7 @@ fun DetailScreen(
             return@LaunchedEffect
         }
         checkingLive = true
-        val sem = Semaphore(4)
+        val sem = Semaphore(6)
         try {
             coroutineScope {
                 pending.map { srv ->
@@ -231,12 +246,21 @@ fun DetailScreen(
         resolving = null
     }
 
-    fun playServer(server: ServerLink, allowFallback: Boolean = false) {
+    fun playServer(server: ServerLink, allowFallback: Boolean = false, useVlc: Boolean = false) {
         if (resolving != null) return
         actionError = null
         fallbackWebTarget = null
+        // Fast path: when user taps VLC on a verified live link, launch VLC immediately (0ms resolve wait).
+        if (useVlc) {
+            val ready = liveMap[server.url]
+            if (ready != null && ready.isVerifiedVideo && !ready.isHtml && ready.url.startsWith("http")) {
+                val title = detail?.title?.ifBlank { entry.title } ?: entry.title
+                openInVlc(context, ready.url, title, ready.referer.ifBlank { server.url })
+                return
+            }
+        }
         resolving = "${serverProviderName(server)} · ${cleanStreamLabel(server.name, 0)}"
-        resolveStatus = "Opening mirror page…"
+        resolveStatus = if (useVlc) "Opening link for VLC…" else "Opening mirror page…"
         val job = scope.launch {
             try {
                 val verifiedQueueSource = mergedServers
@@ -288,6 +312,11 @@ fun DetailScreen(
                             referer = finalServer.url,
                             episodes = episodes
                         )
+                        return@launch
+                    }
+                    if (useVlc) {
+                        val best = result.ranked.firstOrNull { it.isVerifiedVideo && !it.isHtml } ?: result.ranked.first()
+                        openInVlc(context, best.url, title, best.referer.ifBlank { finalServer.url })
                         return@launch
                     }
                     // Append verified live backup candidates from other rows so PlayerActivity
@@ -343,12 +372,17 @@ fun DetailScreen(
         resolveJob = job
     }
 
-    fun playEpisode(picker: EpisodePickerState, episode: EpisodeItem) {
+    fun playEpisode(picker: EpisodePickerState, episode: EpisodeItem, useVlc: Boolean = false) {
         actionError = null
         fallbackWebTarget = null
         val ranked = episode.streams
         val best = ranked.firstOrNull()
         val frame = picker.referer.ifBlank { best?.referer.orEmpty() }
+        if (useVlc && best != null) {
+            openInVlc(context, best.url, "${picker.title} · ${episode.label}", best.referer.ifBlank { frame })
+            episodePicker = null
+            return
+        }
         openPlayer(
             context = context,
             streams = ranked.map { it.url },
@@ -411,8 +445,17 @@ fun DetailScreen(
                             (if ((live?.latencyMs ?: 0L) > 0L) (60 - ((live?.latencyMs ?: 0L) / 50L).toInt()).coerceIn(-40, 60) else 0)
                     }
             }
-            val displayServers = verifiedServers
-            val bestServer = remember(displayServers, liveMap) { Repo.pickBestServer(displayServers, liveMap) }
+            // Show verified LIVE links first; also show discovered links still being probed (or ready to tap)
+            // so the user never stares at a blank spinner for 20-40 seconds!
+            val displayServers = remember(verifiedServers, candidatesHiRes, liveMap, checkedCount) {
+                val verifiedUrls = verifiedServers.mapTo(HashSet()) { it.url }
+                val pending = candidatesHiRes
+                    .filter { !verifiedUrls.contains(it.url) && !probedUrls.contains(it.url) }
+                verifiedServers + pending
+            }
+            val bestServer = remember(verifiedServers, displayServers, liveMap) {
+                Repo.pickBestServer(verifiedServers.ifEmpty { displayServers }, liveMap)
+            }
             val parsedList = remember(displayServers) { displayServers.map { it to parseServerMeta(it.name) } }
             val filters = remember(parsedList) {
                 buildList {
@@ -471,30 +514,46 @@ fun DetailScreen(
                     val bestMeta = parseServerMeta(bestServer.name)
                     item(key = "play") {
                         var playFocused by remember { mutableStateOf(false) }
-                        Row(
+                        Column(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(
-                                onClick = { playServer(bestServer, allowFallback = true) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (playFocused) FocusRing else Accent,
-                                    contentColor = if (playFocused) Bg else Color.White
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                                modifier = Modifier
-                                    .focusRequester(playFocus)
-                                    .onFocusChanged { playFocused = it.isFocused }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (savedProgress != null && savedProgress.positionMs >= 15_000L) "Resume Best" else "Play Best",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Button(
+                                    onClick = { playServer(bestServer, allowFallback = true) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (playFocused) FocusRing else Accent,
+                                        contentColor = if (playFocused) Bg else Color.White
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                                    modifier = Modifier
+                                        .focusRequester(playFocus)
+                                        .onFocusChanged { playFocused = it.isFocused }
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (savedProgress != null && savedProgress.positionMs >= 15_000L) "Resume Best" else "Play Best",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { playServer(bestServer, allowFallback = true, useVlc = true) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                                ) {
+                                    Text(
+                                        text = "Play in VLC",
+                                        color = Color(0xFFFFA726),
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                             Column {
                                 Text(
@@ -549,7 +608,10 @@ fun DetailScreen(
                                     .background(Accent)
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Verified Live (4K & 1080p)", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                text = if (checkingLive || searchingOtherSites) "4K & 1080p Links" else "Verified Live (4K & 1080p)",
+                                style = MaterialTheme.typography.titleLarge
+                            )
                             Spacer(Modifier.width(10.dp))
                             if (checkingLive) {
                                 CircularProgressIndicator(
@@ -583,8 +645,10 @@ fun DetailScreen(
                             server = server,
                             meta = meta,
                             liveCandidate = liveMap[server.url],
+                            isChecking = checkingLive && !liveMap.containsKey(server.url) && !probedUrls.contains(server.url),
                             isRecommended = server.url == bestServer.url,
-                            onClick = { playServer(server) }
+                            onClick = { playServer(server) },
+                            onPlayVlc = { playServer(server, useVlc = true) }
                         )
                     }
 
@@ -708,7 +772,8 @@ fun DetailScreen(
         episodePicker?.let { picker ->
             EpisodePickerOverlay(
                 picker = picker,
-                onSelect = { ep -> playEpisode(picker, ep) },
+                onSelect = { ep -> playEpisode(picker, ep, useVlc = false) },
+                onSelectVlc = { ep -> playEpisode(picker, ep, useVlc = true) },
                 onDismiss = { episodePicker = null }
             )
         }
@@ -807,6 +872,7 @@ private fun streamQualityLabel(c: StreamCandidate): String = buildList {
 private fun EpisodePickerOverlay(
     picker: EpisodePickerState,
     onSelect: (EpisodeItem) -> Unit,
+    onSelectVlc: (EpisodeItem) -> Unit,
     onDismiss: () -> Unit
 ) {
     Box(
@@ -817,12 +883,12 @@ private fun EpisodePickerOverlay(
     ) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 40.dp, vertical = 32.dp)
-                .fillMaxWidth(0.86f)
+                .padding(horizontal = 16.dp, vertical = 24.dp)
+                .fillMaxWidth(0.95f)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Surface)
                 .border(1.dp, Stroke, RoundedCornerShape(16.dp))
-                .padding(24.dp)
+                .padding(18.dp)
         ) {
             Text("Select Episode", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(4.dp))
@@ -850,7 +916,8 @@ private fun EpisodePickerOverlay(
                     EpisodeRow(
                         index = idx,
                         episode = ep,
-                        onClick = { onSelect(ep) }
+                        onClick = { onSelect(ep) },
+                        onPlayVlc = { onSelectVlc(ep) }
                     )
                 }
             }
@@ -866,7 +933,8 @@ private fun EpisodePickerOverlay(
 private fun EpisodeRow(
     index: Int,
     episode: EpisodeItem,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onPlayVlc: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     val border by animateColorAsState(if (focused) FocusRing else Stroke, tween(100), label = "epBorder")
@@ -926,6 +994,23 @@ private fun EpisodeRow(
                 )
             }
         }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0x28FFA726))
+                .border(1.dp, Color(0x88FFA726), RoundedCornerShape(8.dp))
+                .clickable(onClick = onPlayVlc)
+                .padding(horizontal = 9.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = "VLC",
+                color = Color(0xFFFFB74D),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Spacer(Modifier.width(8.dp))
         Icon(
             imageVector = Icons.Rounded.PlayArrow,
             contentDescription = "Play",
@@ -1063,8 +1148,10 @@ private fun ServerRow(
     server: ServerLink,
     meta: ServerMeta,
     liveCandidate: StreamCandidate?,
+    isChecking: Boolean = false,
     isRecommended: Boolean,
     onClick: () -> Unit,
+    onPlayVlc: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -1074,7 +1161,7 @@ private fun ServerRow(
 
     Row(
         modifier = modifier
-            .padding(horizontal = 40.dp, vertical = 5.dp)
+            .padding(horizontal = 16.dp, vertical = 5.dp)
             .fillMaxWidth()
             .graphicsLayer {
                 scaleX = scale
@@ -1085,7 +1172,7 @@ private fun ServerRow(
             .background(bg)
             .border(if (focused) 2.dp else 1.dp, border, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -1132,6 +1219,8 @@ private fun ServerRow(
                 if (liveCandidate != null) {
                     val liveLabel = if (liveCandidate.latencyMs > 0L) "LIVE · ${liveCandidate.latencyMs}ms" else "LIVE"
                     PillBadge(liveLabel, FastGreen.copy(alpha = 0.22f), FastGreen, FastGreen.copy(alpha = 0.5f))
+                } else if (isChecking) {
+                    PillBadge("Checking…", WarnAmber.copy(alpha = 0.16f), WarnAmber, WarnAmber.copy(alpha = 0.35f))
                 }
                 if (isRecommended) {
                     PillBadge("BEST", Accent.copy(alpha = 0.22f), Accent, Accent.copy(alpha = 0.5f))
@@ -1158,7 +1247,23 @@ private fun ServerRow(
                 }
             }
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0x28FFA726))
+                .border(1.dp, Color(0x88FFA726), RoundedCornerShape(8.dp))
+                .clickable(onClick = onPlayVlc)
+                .padding(horizontal = 9.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = "VLC",
+                color = Color(0xFFFFB74D),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Spacer(Modifier.width(8.dp))
         Icon(
             imageVector = Icons.Rounded.PlayArrow,
             contentDescription = "Play",
@@ -1245,6 +1350,44 @@ private fun DetailSkeleton(onBack: () -> Unit) {
                         .background(SurfaceHigh.copy(alpha = alpha))
                 )
             }
+        }
+    }
+}
+
+fun openInVlc(
+    context: Context,
+    url: String,
+    title: String = "",
+    referer: String = ""
+) {
+    val uri = android.net.Uri.parse(url)
+    val vlcIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "video/*")
+        setPackage("org.videolan.vlc")
+        if (title.isNotBlank()) putExtra("title", title)
+        putExtra("from_start", false)
+        if (referer.isNotBlank()) {
+            putExtra("http_referrer", referer)
+            putExtra("headers", arrayOf("Referer", referer))
+        }
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(vlcIntent)
+    } catch (_: android.content.ActivityNotFoundException) {
+        val fallback = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "video/*")
+            if (title.isNotBlank()) putExtra(Intent.EXTRA_TITLE, title)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(Intent.createChooser(fallback, "Open with external player"))
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(
+                context,
+                "VLC install nahi hai — Play Store se VLC install karo",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
         }
     }
 }

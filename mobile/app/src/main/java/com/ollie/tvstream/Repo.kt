@@ -202,38 +202,52 @@ object Repo {
         return (System.currentTimeMillis() - file.lastModified()) > maxAgeMs
     }
 
-    /** Instant disk-cached rows for the active site or Discover catalog. */
+    private fun parseDiscoverJson(text: String): List<Row>? = try {
+        val arr = JSONArray(text)
+        val out = ArrayList<Row>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val title = o.optString("title")
+            val itemsArr = o.optJSONArray("items") ?: JSONArray()
+            val items = ArrayList<MediaEntry>(itemsArr.length())
+            for (j in 0 until itemsArr.length()) {
+                val io = itemsArr.optJSONObject(j) ?: continue
+                items.add(
+                    MediaEntry(
+                        title = io.optString("title"),
+                        url = io.optString("url"),
+                        poster = io.optString("poster").ifBlank { null },
+                        source = io.optString("source").ifBlank { null }
+                    )
+                )
+            }
+            if (items.isNotEmpty()) out.add(Row(title, items))
+        }
+        out.takeIf { it.isNotEmpty() }
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Instant disk-cached rows for the active site or Discover catalog (falls back to bundled snapshot). */
     fun loadCachedRows(siteId: String = activeModeId): List<Row>? {
         if (!::appContext.isInitialized) return null
         if (siteId == Cinemeta.SITE_ID) {
             discoverRowsCache?.let { return it }
             val file = homeCacheFile(Cinemeta.SITE_ID)
-            if (!file.exists()) return null
-            return try {
-                val arr = JSONArray(file.readText())
-                val out = ArrayList<Row>(arr.length())
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val title = o.optString("title")
-                    val itemsArr = o.optJSONArray("items") ?: JSONArray()
-                    val items = ArrayList<MediaEntry>(itemsArr.length())
-                    for (j in 0 until itemsArr.length()) {
-                        val io = itemsArr.optJSONObject(j) ?: continue
-                        items.add(
-                            MediaEntry(
-                                title = io.optString("title"),
-                                url = io.optString("url"),
-                                poster = io.optString("poster").ifBlank { null },
-                                source = io.optString("source").ifBlank { null }
-                            )
-                        )
-                    }
-                    out.add(Row(title, items))
+            if (file.exists()) {
+                parseDiscoverJson(runCatching { file.readText() }.getOrDefault(""))?.let {
+                    discoverRowsCache = it
+                    return it
                 }
-                out.takeIf { rows -> rows.any { it.items.isNotEmpty() } }?.also { discoverRowsCache = it }
-            } catch (_: Exception) {
-                null
             }
+            // Cold first launch: show bundled snapshot in <20ms while fresh rows load silently.
+            val bundled = runCatching {
+                appContext.assets.open("discover_cache.json").bufferedReader().use { it.readText() }
+            }.getOrNull()
+            if (!bundled.isNullOrBlank()) {
+                parseDiscoverJson(bundled)?.let { return it }
+            }
+            return null
         }
         val site = sites.firstOrNull { it.id == siteId } ?: cfg
         if (site.lists.isNotEmpty() && site.lists.all { rowCache.containsKey(rowKey(site.id, it.url)) }) {
@@ -308,7 +322,7 @@ object Repo {
             for (row in rows) {
                 if (row.items.isEmpty()) continue
                 val itemsArr = JSONArray()
-                for (item in row.items) {
+                for (item in row.items.take(40)) {
                     itemsArr.put(JSONObject().apply {
                         put("title", item.title)
                         put("url", item.url)
@@ -392,10 +406,14 @@ object Repo {
         results
     }
 
-    suspend fun loadLatestPage(page: Int, preferredBaseUrl: String? = null): List<MediaEntry> = withContext(Dispatchers.IO) {
+    suspend fun loadLatestPage(
+        page: Int,
+        preferredBaseUrl: String? = null,
+        isSeries: Boolean = false
+    ): List<MediaEntry> = withContext(Dispatchers.IO) {
         if (page < 2) return@withContext emptyList()
         if (activeModeId == Cinemeta.SITE_ID) {
-            return@withContext Cinemeta.loadMoreMovies(page)
+            return@withContext if (isSeries) Cinemeta.loadMoreSeries(page) else Cinemeta.loadMoreMovies(page)
         }
         val site = cfg
         val activeScraper = scraper
@@ -671,7 +689,8 @@ object Repo {
         title: String,
         year: String?,
         primarySiteId: String,
-        primaryUrl: String
+        primaryUrl: String,
+        onBatch: ((List<ServerLink>) -> Unit)? = null
     ): List<ServerLink> = withContext(Dispatchers.IO) {
         val query = cleanTitleForSearch(title)
         if (query.length < 2) return@withContext emptyList()
@@ -682,7 +701,7 @@ object Repo {
         coroutineScope {
             otherSites.map { site ->
                 async {
-                    kotlinx.coroutines.withTimeoutOrNull(20_000L) {
+                    val found = kotlinx.coroutines.withTimeoutOrNull(11_000L) {
                         runCatching {
                             val row = searchSite(site, query)
                             // Best matching post per season so every available season gets listed.
@@ -699,7 +718,7 @@ object Repo {
                             // posts (series hubs) are kept only when nothing season-tagged matched.
                             val seasonKeys = bySeason.keys.filterNotNull().sorted()
                             val picked: List<Pair<MediaEntry, Int?>> = if (seasonKeys.isNotEmpty()) {
-                                seasonKeys.take(8).mapNotNull { s -> bySeason[s]?.first?.let { it to s } }
+                                seasonKeys.take(6).mapNotNull { s -> bySeason[s]?.first?.let { it to s } }
                             } else {
                                 listOfNotNull(bySeason[null]?.first?.let { it to null })
                             }
@@ -717,7 +736,7 @@ object Repo {
                                         val hiRes = filter4kAnd1080p(info.servers)
                                         val fourK = hiRes.filter { parseServerMeta(it.name).quality == "4K" }
                                         val fhd = hiRes.filter { parseServerMeta(it.name).quality != "4K" }
-                                        (fourK + fhd).take(6).map { srv ->
+                                        (fourK + fhd).take(4).map { srv ->
                                             if (srv.season == null && season != null) srv.copy(season = season) else srv
                                         }
                                     }.getOrDefault(emptyList())
@@ -727,6 +746,10 @@ object Repo {
                             android.util.Log.d("TVStreamer", "cross-search [${site.name}] failed: ${e.message}")
                         }.getOrDefault(emptyList())
                     }.orEmpty()
+                    if (found.isNotEmpty() && onBatch != null) {
+                        onBatch(found)
+                    }
+                    found
                 }
             }.awaitAll().flatten().distinctBy { it.url }
         }
@@ -789,7 +812,7 @@ object Repo {
         if (playbackActive) return@withContext null
         if (isArchivePack(server.name) || isArchivePack(server.url)) return@withContext null
         val expectedGb = parseServerMeta(server.name).sizeGb
-        val res = kotlinx.coroutines.withTimeoutOrNull(22_000L) {
+        val res = kotlinx.coroutines.withTimeoutOrNull(14_000L) {
             runCatching {
                 resolve(
                     serverUrl = server.url,
