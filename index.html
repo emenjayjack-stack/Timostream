@@ -13,9 +13,9 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <meta name="mobile-web-app-capable" content="yes" />
   <title>TimoStream Web</title>
-  <link rel="stylesheet" href="./styles.css?v=20261226-m3u7" />
+  <link rel="stylesheet" href="./styles.css?v=20261227-srv1" />
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js" defer></script>
-  <script src="./app.js?v=20261226-m3u7" defer></script>
+  <script src="./app.js?v=20261227-srv1" defer></script>
 </head>
 <body>
   <div class="app-shell">
@@ -37,6 +37,8 @@
           <span>Recent</span>
         </button>
         <button class="nav-btn" id="openServersBtn" title="Servers" aria-label="Manage Servers">
+          <span class="nav-status-dot" id="serversNavDot" hidden></span>
+          <span class="nav-status-badge" id="serversNavBadge" hidden></span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v6H4V4zm2 2v2h2V6H6zm-2 8h16v6H4v-6zm2 2v2h2v-2H6z"/></svg>
           <span>Servers</span>
         </button>
@@ -266,6 +268,7 @@
       <button class="modal-close" data-close="serversModal" aria-label="Close">×</button>
       <h2 id="serversModalTitle">Streaming Servers &amp; iPhone Access</h2>
       <p class="modal-note" id="lanUrlsNote">Checking local server status…</p>
+      <div class="servers-summary-bar" id="serversSummaryBar"></div>
       <div class="modal-actions" style="margin-bottom: 12px;">
         <button class="btn btn-primary btn-sm" id="pingServersBtn">Ping All Servers</button>
       </div>

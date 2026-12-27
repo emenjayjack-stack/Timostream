@@ -37,6 +37,9 @@
     lanUrls: [],
     sites: [],
     sitePings: {},
+    sitePingsAt: 0,
+    sitePingsLoading: false,
+    sitePingingIds: {},
     source: localStorage.getItem(STORAGE_SOURCE) || "discover",
     siteListIdx: 0,
     siteRowsData: null,
@@ -2347,32 +2350,145 @@
     pushLayer("catalog");
   }
 
+  function shortPingError(ping) {
+    if (!ping) return "";
+    if (ping.challenge) return "challenge";
+    const raw = String(ping.error || "").trim();
+    if (!raw) return ping.statusCode ? `HTTP ${ping.statusCode}` : "unreachable";
+    if (raw === "challenge_required") return "challenge";
+    const low = raw.toLowerCase();
+    if (low.includes("timeout") || low.includes("timed out")) return "timeout";
+    if (low.includes("dns") || low.includes("getaddrinfo") || low.includes("resolve")) return "DNS error";
+    if (low.includes("ssl") || low.includes("certificate")) return "SSL error";
+    if (raw.length > 28) return `${raw.slice(0, 27)}…`;
+    return raw;
+  }
+
+  function makeStatusPill(variant, text) {
+    const pill = document.createElement("span");
+    pill.className = `status-pill ${variant}`;
+    const dot = document.createElement("span");
+    dot.className = "status-dot";
+    dot.setAttribute("aria-hidden", "true");
+    pill.append(dot, document.createTextNode(text));
+    return pill;
+  }
+
+  function updateServersNavIndicator() {
+    const btn = $("openServersBtn");
+    const dot = $("serversNavDot");
+    const badge = $("serversNavBadge");
+    if (!btn || !dot || !badge) return;
+    if (!state.apiReady || !state.sites.length) {
+      dot.hidden = true;
+      badge.hidden = true;
+      btn.title = "Servers";
+      btn.setAttribute("aria-label", "Manage Servers");
+      return;
+    }
+    const total = state.sites.length;
+    const pinged = state.sites.filter((s) => Boolean(state.sitePings[s.id]));
+    const activeCount = pinged.filter((s) => state.sitePings[s.id].ok).length;
+    const inactiveSites = pinged.filter((s) => !state.sitePings[s.id].ok);
+    const anyChecking = state.sitePingsLoading || Object.values(state.sitePingingIds).some(Boolean);
+
+    if (anyChecking && !pinged.length) {
+      dot.className = "nav-status-dot checking";
+      dot.hidden = false;
+      badge.hidden = true;
+      btn.title = "Checking servers…";
+      btn.setAttribute("aria-label", "Servers (checking status)");
+      return;
+    }
+    if (!pinged.length) {
+      dot.hidden = true;
+      badge.hidden = true;
+      return;
+    }
+    if (inactiveSites.length > 0) {
+      dot.hidden = true;
+      badge.className = "nav-status-badge";
+      badge.textContent = String(inactiveSites.length);
+      badge.hidden = false;
+      const downNames = inactiveSites.map((s) => s.name).join(", ");
+      btn.title = `${inactiveSites.length} Not Active: ${downNames}`;
+      btn.setAttribute("aria-label", `Servers: ${inactiveSites.length} not active (${downNames})`);
+    } else {
+      badge.hidden = true;
+      dot.className = anyChecking ? "nav-status-dot checking" : "nav-status-dot ok";
+      dot.hidden = false;
+      btn.title = `All ${activeCount}/${total} servers Active`;
+      btn.setAttribute("aria-label", `Servers: ${activeCount} of ${total} active`);
+    }
+  }
+
   function renderServerConfigModal() {
+    updateServersNavIndicator();
     const lanNote = $("lanUrlsNote");
     if (!state.apiReady) {
       lanNote.textContent = "Local Python server is offline. Run D:\\Tattu\\TimoStreamWeb\\start.bat.";
     } else if (state.lanUrls.length) {
-      lanNote.innerHTML = `Open on iPhone (same Wi-Fi): ${state.lanUrls.map((u) => `<code>${u}</code>`).join("  ·  ")}`;
+      lanNote.textContent = "Open on phone (same Wi-Fi): ";
+      state.lanUrls.forEach((u, idx) => {
+        if (idx > 0) lanNote.appendChild(document.createTextNode("  ·  "));
+        const code = document.createElement("code");
+        code.textContent = u;
+        lanNote.appendChild(code);
+      });
     } else {
       lanNote.textContent = "Local server online.";
     }
+
+    const summary = $("serversSummaryBar");
+    if (summary) {
+      summary.innerHTML = "";
+      if (state.apiReady && state.sites.length) {
+        const pinged = state.sites.filter((s) => Boolean(state.sitePings[s.id]));
+        const activeCount = pinged.filter((s) => state.sitePings[s.id].ok).length;
+        const inactiveCount = pinged.filter((s) => !state.sitePings[s.id].ok).length;
+        if (state.sitePingsLoading && !pinged.length) {
+          summary.appendChild(makeStatusPill("pending", "Checking all servers…"));
+        } else if (pinged.length) {
+          summary.appendChild(makeStatusPill("ok", `Active: ${activeCount}`));
+          summary.appendChild(makeStatusPill(inactiveCount > 0 ? "err" : "ok", `Not Active: ${inactiveCount}`));
+          if (inactiveCount > 0) {
+            const note = document.createElement("span");
+            note.className = "servers-summary-note";
+            note.textContent = "Update the URL for any Not Active server below.";
+            summary.appendChild(note);
+          }
+        } else {
+          summary.appendChild(makeStatusPill("pending", "Not checked yet"));
+        }
+      }
+    }
+
     const box = $("serverConfigList");
     box.innerHTML = "";
     for (const s of state.sites) {
       const ping = state.sitePings[s.id];
+      const checking = Boolean(state.sitePingingIds[s.id]) || (state.sitePingsLoading && !ping);
+      const isInactive = Boolean(!checking && ping && !ping.ok);
+
       const row = document.createElement("div");
-      row.className = "server-config-row";
+      row.className = `server-config-row${isInactive ? " is-inactive" : ""}`;
       const head = document.createElement("div");
       head.className = "server-config-head";
       const title = document.createElement("strong");
       title.textContent = `${s.name} (${s.searchType}/${s.pageFormat})`;
-      const pill = document.createElement("span");
-      if (ping) {
-        pill.className = `status-pill ${ping.ok ? "ok" : "err"}`;
-        pill.textContent = ping.ok ? `OK · ${ping.latencyMs}ms` : (ping.error || `HTTP ${ping.statusCode}`);
+
+      let pill;
+      if (checking) {
+        pill = makeStatusPill("pending", "Checking…");
+      } else if (ping) {
+        if (ping.ok) {
+          pill = makeStatusPill("ok", `Active · ${ping.latencyMs}ms`);
+        } else {
+          const reason = shortPingError(ping);
+          pill = makeStatusPill("err", reason ? `Not Active · ${reason}` : "Not Active");
+        }
       } else {
-        pill.className = "status-pill";
-        pill.textContent = s.overridden ? "Custom domain" : "Not pinged";
+        pill = makeStatusPill("", s.overridden ? "Custom URL" : "Checking…");
       }
       head.append(title, pill);
 
@@ -2386,42 +2502,104 @@
       saveBtn.className = "btn btn-ghost btn-sm";
       saveBtn.textContent = "Save Domain";
       saveBtn.onclick = async () => {
+        const nextUrl = inp.value.trim();
+        saveBtn.disabled = true;
+        saveBtn.textContent = "Saving…";
         try {
           await apiJson("/api/sites/override", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id: s.id, baseUrl: inp.value.trim() })
+            body: JSON.stringify({ id: s.id, baseUrl: nextUrl })
           });
           state.sites = (await apiJson("/api/sites")).sites || state.sites;
-          $("serversStatus").textContent = `Updated ${s.name} domain.`;
-          renderServerConfigModal();
+          $("serversStatus").textContent = `Saved ${s.name} URL. Checking status…`;
           renderSourceBar();
+          await pingSingleServer(s.id, s.name);
         } catch (e) {
           $("serversStatus").textContent = `Error: ${e.message}`;
+        } finally {
+          saveBtn.disabled = false;
+          saveBtn.textContent = "Save Domain";
         }
       };
       form.append(inp, saveBtn);
-      row.append(head, form);
+      row.append(head);
+      if (isInactive) {
+        const hint = document.createElement("div");
+        hint.className = "server-inactive-hint";
+        hint.textContent = "This server is not active right now. Change the URL below and click Save Domain to re-check.";
+        row.appendChild(hint);
+      }
+      row.appendChild(form);
       box.appendChild(row);
     }
   }
 
-  async function pingAllServers() {
-    if (!state.apiReady) return;
-    $("pingServersBtn").disabled = true;
-    $("pingServersBtn").textContent = "Pinging…";
-    $("serversStatus").textContent = "Checking all 7 configured servers…";
+  async function pingSingleServer(siteId, siteName = "") {
+    if (!state.apiReady || !siteId) return;
+    state.sitePingingIds[siteId] = true;
+    renderServerConfigModal();
+    try {
+      const data = await apiJson(`/api/sites/ping?id=${encodeURIComponent(siteId)}`);
+      const res = (data.results || [])[0];
+      if (res) {
+        state.sitePings[res.id] = res;
+        state.sitePingsAt = Date.now();
+        const label = res.name || siteName || siteId;
+        $("serversStatus").textContent = res.ok
+          ? `${label} is Active (${res.latencyMs}ms).`
+          : `${label} is Not Active (${shortPingError(res)}).`;
+      }
+    } catch (e) {
+      $("serversStatus").textContent = `Check failed: ${e.message}`;
+    } finally {
+      delete state.sitePingingIds[siteId];
+      renderServerConfigModal();
+    }
+  }
+
+  async function pingAllServers(opts = {}) {
+    if (!state.apiReady || state.sitePingsLoading) return;
+    const silent = Boolean(opts && opts.silent);
+    state.sitePingsLoading = true;
+    const btn = $("pingServersBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Checking…";
+    }
+    if (!silent && $("serversStatus")) {
+      $("serversStatus").textContent = `Checking all ${state.sites.length || 7} configured servers…`;
+    }
+    updateServersNavIndicator();
+    if ($("serversModal") && !$("serversModal").hidden) {
+      renderServerConfigModal();
+    }
     try {
       const data = await apiJson("/api/sites/ping");
-      for (const r of data.results || []) state.sitePings[r.id] = r;
-      const okCount = (data.results || []).filter((r) => r.ok).length;
-      $("serversStatus").textContent = `${okCount}/${(data.results || []).length} servers reachable.`;
-      renderServerConfigModal();
+      const results = data.results || [];
+      for (const r of results) state.sitePings[r.id] = r;
+      state.sitePingsAt = Date.now();
+      const activeCount = results.filter((r) => r.ok).length;
+      const inactiveCount = results.length - activeCount;
+      if ($("serversStatus") && (!silent || !$("serversModal").hidden)) {
+        $("serversStatus").textContent = inactiveCount > 0
+          ? `${activeCount}/${results.length} Active · ${inactiveCount} Not Active.`
+          : `All ${activeCount}/${results.length} servers are Active.`;
+      }
     } catch (e) {
-      $("serversStatus").textContent = `Ping failed: ${e.message}`;
+      if (!silent && $("serversStatus")) {
+        $("serversStatus").textContent = `Check failed: ${e.message}`;
+      }
     } finally {
-      $("pingServersBtn").disabled = false;
-      $("pingServersBtn").textContent = "Ping All Servers";
+      state.sitePingsLoading = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Ping All Servers";
+      }
+      updateServersNavIndicator();
+      if ($("serversModal") && !$("serversModal").hidden) {
+        renderServerConfigModal();
+      }
     }
   }
 
@@ -2629,8 +2807,11 @@
       renderServerConfigModal();
       $("serversModal").hidden = false;
       pushLayer("servers");
+      if (state.apiReady && (!state.sitePingsAt || Date.now() - state.sitePingsAt > 60000)) {
+        pingAllServers({ silent: false });
+      }
     };
-    $("pingServersBtn").onclick = pingAllServers;
+    $("pingServersBtn").onclick = () => pingAllServers({ silent: false });
     $("hitTabMovies").onclick = () => {
       if (state.hitWallType === "movie") return;
       state.hitWallType = "movie";
@@ -3066,5 +3247,9 @@
     try { history.replaceState({ tsType: "root" }, ""); } catch {}
     pushBrowseState(false);
     await loadActiveSource();
+    // Auto-check configured servers in background so sidebar & modal show Active / Not Active immediately
+    if (state.apiReady) {
+      pingAllServers({ silent: true });
+    }
   });
 })();

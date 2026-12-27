@@ -3812,7 +3812,22 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
             return self._send_json({"sites": sites})
 
         if path == "/api/sites/ping":
-            sites = load_sites()
+            only_id = (qs.get("id") or [""])[0].strip().lower()
+            all_sites = load_sites()
+            sites = [s for s in all_sites if s["id"].lower() == only_id] if only_id else all_sites
+
+            def _short_ping_err(exc: Exception) -> str:
+                msg = str(exc or "").strip()
+                low = msg.lower()
+                if "timed out" in low or "timeout" in low:
+                    return "timeout"
+                if "name or service not known" in low or "getaddrinfo" in low or "failed to resolve" in low or "nxdomain" in low:
+                    return "DNS error"
+                if "ssl" in low or "certificate" in low:
+                    return "SSL error"
+                if "connection refused" in low or "max retries" in low or "connection aborted" in low or "connection reset" in low:
+                    return "unreachable"
+                return msg[:60] if msg else "unreachable"
 
             def ping_one(s: dict[str, Any]) -> dict[str, Any]:
                 t0 = time.time()
@@ -3825,6 +3840,8 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                         max_bytes=65536,
                     )
                     cf = is_challenge_page(txt, st)
+                    is_ok = (200 <= st < 400) and not cf
+                    err_msg = "challenge" if cf else (None if is_ok else f"HTTP {st}")
                     return {
                         "id": s["id"],
                         "name": s["name"],
@@ -3832,9 +3849,10 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                         "finalUrl": final_url,
                         "statusCode": st,
                         "latencyMs": int((time.time() - t0) * 1000),
-                        "ok": st < 400 and not cf,
+                        "ok": is_ok,
+                        "active": is_ok,
                         "challenge": cf,
-                        "error": "challenge_required" if cf else None,
+                        "error": err_msg,
                     }
                 except Exception as e:
                     return {
@@ -3844,8 +3862,9 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                         "statusCode": 0,
                         "latencyMs": int((time.time() - t0) * 1000),
                         "ok": False,
+                        "active": False,
                         "challenge": False,
-                        "error": str(e),
+                        "error": _short_ping_err(e),
                     }
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(sites) or 1) as ex:
