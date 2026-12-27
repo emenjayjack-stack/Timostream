@@ -4378,11 +4378,9 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
         # Route *.workers.dev directly through local Python proxy when needed (workers.dev blocks ffmpeg TLS with 403!)
         port = self.server.server_port
         local_proxy = f"http://127.0.0.1:{port}/api/proxy?{urllib.parse.urlencode({'url': target, 'referer': referer})}"
-        base_attempts: list[tuple[str, bool]] = (
-            [(local_proxy, False), (target, True)]
-            if "workers.dev" in host_of(target)
-            else [(target, True), (local_proxy, False)]
-        )
+        # Try the origin directly first (with browser headers); Python proxy is the fallback
+        # for CDNs that reject ffmpeg's TLS fingerprint or rate-limit its range requests.
+        base_attempts: list[tuple[str, bool]] = [(target, True), (local_proxy, False)]
         # CDN storage such as Cloudflare R2 intermittently answers 429 to ffmpeg (Python's
         # proxy usually passes), so alternate both paths with short backoff before giving up.
         attempts: list[tuple[str, bool]] = []
@@ -4393,6 +4391,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
 
         proc: subprocess.Popen | None = None
         first = b""
+        last_err = ""
         try:
             for attempt_idx, (input_url, use_hdrs) in enumerate(attempts):
                 if attempt_idx > 0:
@@ -4403,7 +4402,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                 p = subprocess.Popen(
                     cmd,
                     stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
                     bufsize=65536,
                 )
                 with _active_ffmpeg_lock:
@@ -4416,15 +4415,20 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                 # Clean up failed attempt before retrying on the other path
                 with _active_ffmpeg_lock:
                     _active_ffmpeg_procs.discard(p)
-                if p.poll() is None:
-                    try:
+                err_txt = b""
+                try:
+                    if p.poll() is None:
                         p.kill()
-                        p.wait(timeout=1)
-                    except Exception:
-                        pass
+                    p.wait(timeout=1)
+                    if p.stderr is not None:
+                        err_txt = p.stderr.read(1500) or b""
+                except Exception:
+                    pass
+                if err_txt:
+                    last_err = err_txt.decode("utf-8", errors="replace").replace("\n", " | ")[-300:]
 
             if proc is None or not first:
-                return self._send_json({"error": "ffmpeg produced no video output"}, 502)
+                return self._send_json({"error": "ffmpeg produced no video output", "detail": last_err}, 502)
 
             self.send_response(200)
             self.send_header("Content-Type", "video/mp4")
