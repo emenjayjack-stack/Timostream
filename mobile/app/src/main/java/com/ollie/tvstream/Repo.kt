@@ -773,10 +773,13 @@ object Repo {
 
     fun isArchivePack(text: String): Boolean = ARCHIVE_RX.containsMatchIn(text)
 
-    /** Keeps single playable 1080p links only (excludes 4K/2160p, ZIP/packs, and lower resolutions). */
+    private val UHD_4K_RX = Regex("""\b(2160p?|4k|uhd)\b""", RegexOption.IGNORE_CASE)
+
+    /** Keeps single playable 1080p links only (strictly excludes 4K/2160p/UHD, ZIP/packs, and lower resolutions). */
     fun filter4kAnd1080p(servers: List<ServerLink>): List<ServerLink> {
         val singleOnly = servers.filter { !isArchivePack(it.name) && !isArchivePack(it.url) }
         val fhdOnly = singleOnly.filter {
+            if (UHD_4K_RX.containsMatchIn(it.name) || UHD_4K_RX.containsMatchIn(it.url)) return@filter false
             val q = parseServerMeta(it.name).quality
             q == "1080p"
         }
@@ -844,12 +847,10 @@ object Repo {
         val size = meta.sizeGb
         if (size != null && size > 0.0) {
             score += when {
-                meta.quality == "4K" && size in 6.0..28.0 -> 55
-                meta.quality == "4K" && size in 28.0..45.0 -> 25
-                meta.quality == "4K" && size > 45.0 -> -20
-                size in 2.5..15.0 -> 40
-                size <= 2.5 -> 15
-                else -> -10
+                size in 1.0..4.5 -> 45
+                size in 4.5..8.0 -> 25
+                size <= 1.0 -> 15
+                else -> -25
             }
         }
         if (low.contains("hubcloud")) score += 25

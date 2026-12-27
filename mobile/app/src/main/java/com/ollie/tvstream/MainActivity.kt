@@ -587,6 +587,8 @@ fun TimoStreamMobileApp() {
 
 @Composable
 private fun MobileTopHeader(onRefresh: (() -> Unit)? = null) {
+    val ctx = LocalContext.current
+    val ver = remember { UpdateChecker.currentVersionName(ctx).removeSuffix("-mobile") }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -614,7 +616,7 @@ private fun MobileTopHeader(onRefresh: (() -> Unit)? = null) {
                     .background(Accent.copy(alpha = 0.2f))
                     .padding(horizontal = 8.dp, vertical = 2.dp)
             ) {
-                Text("Mobile", color = Color(0xFF93C5FD), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("v$ver", color = Color(0xFF93C5FD), fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
         if (onRefresh != null) {

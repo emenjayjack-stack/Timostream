@@ -258,17 +258,47 @@ fun DetailScreen(
         if (resolving != null) return
         actionError = null
         fallbackWebTarget = null
-        // Fast path: when user taps VLC on a verified live link, launch VLC immediately (0ms resolve wait).
-        if (useVlc) {
-            val ready = liveMap[server.url]
-            if (ready != null && ready.isVerifiedVideo && !ready.isHtml && ready.url.startsWith("http")) {
-                val title = detail?.title?.ifBlank { entry.title } ?: entry.title
+        // 0ms fast path for BOTH ExoPlayer and VLC when this link is already verified live!
+        val ready = liveMap[server.url]
+        if (ready != null && ready.isVerifiedVideo && !ready.isHtml && ready.url.startsWith("http")) {
+            val title = detail?.title?.ifBlank { entry.title } ?: entry.title
+            if (useVlc) {
                 openInVlc(context, ready.url, title, ready.referer.ifBlank { server.url })
-                return
+            } else {
+                val mergedRanked = ArrayList<StreamCandidate>()
+                mergedRanked.add(ready)
+                val seenStreamUrls = HashSet<String>().apply { add(ready.url) }
+                val backupCandidates = liveMap.values
+                    .filter { it.isVerifiedVideo && !it.isHtml && seenStreamUrls.add(it.url) }
+                    .sortedBy { if (it.latencyMs > 0L) it.latencyMs else Long.MAX_VALUE }
+                    .take(4)
+                mergedRanked.addAll(backupCandidates)
+                val labels = mergedRanked.map { c ->
+                    buildList {
+                        if (c.isHls) add("HLS")
+                        val sz = formatBytes(c.contentLengthBytes)
+                        if (sz.isNotBlank()) add(sz)
+                        if (c.latencyMs > 0L) add("${c.latencyMs} ms")
+                    }.joinToString(" · ")
+                }
+                openPlayer(
+                    context = context,
+                    streams = mergedRanked.map { it.url },
+                    labels = labels,
+                    referers = mergedRanked.map { it.referer },
+                    mimes = mergedRanked.map { it.mimeType.orEmpty() },
+                    sizes = mergedRanked.map { it.contentLengthBytes },
+                    seekables = mergedRanked.map { it.seekable },
+                    fallbackFrame = ready.referer.ifBlank { server.url },
+                    referer = ready.referer.ifBlank { server.url },
+                    title = title,
+                    progressKey = entry.url
+                )
             }
+            return
         }
         resolving = "${serverProviderName(server)} · ${cleanStreamLabel(server.name, 0)}"
-        resolveStatus = if (useVlc) "Opening link for VLC…" else "Opening mirror page…"
+        resolveStatus = if (useVlc) "Starting VLC…" else "Starting video…"
         val job = scope.launch {
             try {
                 val verifiedQueueSource = mergedServers
@@ -293,7 +323,7 @@ fun DetailScreen(
                 for ((idx, candidate) in queue.withIndex()) {
                     finalServer = candidate
                     resolving = "${serverProviderName(candidate)} · ${cleanStreamLabel(candidate.name, idx)}"
-                    if (idx > 0) resolveStatus = "Mirror failed — trying backup (${idx + 1}/${queue.size})…"
+                    if (idx > 0) resolveStatus = "Trying next link (${idx + 1}/${queue.size})…"
                     val r = Repo.resolve(
                         serverUrl = candidate.url,
                         siteId = candidate.siteId,
@@ -363,9 +393,9 @@ fun DetailScreen(
                     val fallback = result.frames.firstOrNull() ?: finalServer.url
                     fallbackWebTarget = fallback to finalServer.url
                     actionError = if (result.failedHosts.isNotEmpty()) {
-                        "No playable stream found — mirror host(s) unreachable / timed out: ${result.failedHosts.joinToString(", ")}. Try another server or check your network/DNS."
+                        "No playable stream found — host(s) unreachable / timed out: ${result.failedHosts.joinToString(", ")}. Try another link."
                     } else {
-                        "No direct stream found on this mirror. Try another quality or open the mirror page manually."
+                        "No direct stream found on this link. Try another 1080p link."
                     }
                 }
             } catch (_: CancellationException) {
@@ -453,18 +483,12 @@ fun DetailScreen(
                             (if ((live?.latencyMs ?: 0L) > 0L) (60 - ((live?.latencyMs ?: 0L) / 50L).toInt()).coerceIn(-40, 60) else 0)
                     }
             }
-            // Keep ALL discovered 1080p links visible so links never vanish after appearing:
-            // 1) Verified LIVE links pinned at top (sorted by speed/quality)
-            // 2) Currently checking links in the middle
-            // 3) Unverified/timed-out links kept below so the user can still tap Play / VLC.
-            val displayServers = remember(verifiedServers, candidatesHiRes, liveMap, checkedCount) {
-                val verifiedUrls = verifiedServers.mapTo(HashSet()) { it.url }
-                val inProgress = candidatesHiRes.filter { !verifiedUrls.contains(it.url) && !probedUrls.contains(it.url) }
-                val unverified = candidatesHiRes.filter { !verifiedUrls.contains(it.url) && probedUrls.contains(it.url) }
-                verifiedServers + inProgress + unverified
-            }
-            val bestServer = remember(verifiedServers, displayServers, liveMap) {
-                Repo.pickBestServer(verifiedServers.ifEmpty { displayServers }, liveMap)
+            // ONLY show verified LIVE 1080p links that actually return real playable video bytes.
+            // Because a link is only added AFTER passing live probe, it NEVER disappears and NEVER
+            // throws "No direct stream found" on tap — and both ExoPlayer & VLC launch in 0ms!
+            val displayServers = verifiedServers
+            val bestServer = remember(verifiedServers, liveMap) {
+                Repo.pickBestServer(verifiedServers, liveMap)
             }
             val parsedList = remember(displayServers) { displayServers.map { it to parseServerMeta(it.name) } }
             val visibleServers = parsedList
@@ -610,7 +634,7 @@ fun DetailScreen(
                                 )
                             } else {
                                 Text(
-                                    text = "${verifiedServers.size} live · ${visibleServers.size} total",
+                                    text = "${verifiedServers.size} verified live",
                                     color = FastGreen,
                                     fontSize = 12.5.sp
                                 )
@@ -619,15 +643,13 @@ fun DetailScreen(
                     }
 
                     itemsIndexed(visibleServers, key = { _, pair -> pair.first.url }) { index, (server, meta) ->
-                        val isProbed = probedUrls.contains(server.url)
-                        val isLive = liveMap.containsKey(server.url)
                         ServerRow(
                             index = index,
                             server = server,
                             meta = meta,
                             liveCandidate = liveMap[server.url],
-                            isChecking = !isLive && !isProbed && (checkingLive || searchingOtherSites),
-                            isUnverified = !isLive && isProbed,
+                            isChecking = false,
+                            isUnverified = false,
                             isRecommended = server.url == bestServer.url,
                             onClick = { playServer(server) },
                             onPlayVlc = { playServer(server, useVlc = true) }
@@ -669,7 +691,7 @@ fun DetailScreen(
                                                 openWebPlayer(context, fbUrl, fbRef, title, entry.url)
                                             }
                                         ) {
-                                            Text("Open mirror page anyway")
+                                            Text("Open link page")
                                         }
                                     }
                                 }
@@ -682,17 +704,17 @@ fun DetailScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (checkingLive) {
+                            if (checkingLive || searchingOtherSites) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     CircularProgressIndicator(color = Accent, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
                                     Text(
-                                        text = if (searchingOtherSites) {
-                                            "Finding 1080p links… ($checkedCount/$totalToCheck)"
+                                        text = if (searchingOtherSites && totalToCheck == 0) {
+                                            "Searching 1080p servers…"
                                         } else {
-                                            "Checking 1080p links… ($checkedCount/$totalToCheck)"
+                                            "Checking real playback… ($checkedCount/$totalToCheck)"
                                         },
                                         color = TextPrimary,
                                         fontSize = 14.sp
@@ -700,7 +722,7 @@ fun DetailScreen(
                                 }
                             } else {
                                 Text(
-                                    text = "कोई 1080p लिंक नहीं मिला। थोड़ी देर बाद फिर ट्राई करें।",
+                                    text = "कोई वर्किंग 1080p लिंक नहीं मिला। थोड़ी देर बाद फिर ट्राई करें।",
                                     color = WarnAmber,
                                     fontSize = 14.sp
                                 )

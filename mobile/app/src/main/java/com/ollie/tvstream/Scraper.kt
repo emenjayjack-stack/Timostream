@@ -599,7 +599,7 @@ class Scraper(val cfg: SiteConfig, cacheDir: File? = null) {
 
             // Stage 1: CloudStream-style parallel host extractors (Mdrive -> VCloud/HubCloud/GDFlix/Filepress/PixelDrain/Direct).
             try {
-                onStatus?.invoke("Running mirror extractors…")
+                onStatus?.invoke("Finding direct stream…")
                 var extFrontier = listOf(ExtractedLink(pageUrl, pageUrl, "root"))
                 val extVisited = ConcurrentHashMap.newKeySet<String>()
                 extVisited.add(pageUrl)
@@ -622,7 +622,7 @@ class Scraper(val cfg: SiteConfig, cacheDir: File? = null) {
                         val toProbe = rawStreams.entries
                             .sortedByDescending { staticStreamScore(it.key) }
                             .take(30)
-                        onStatus?.invoke("Verifying ${toProbe.size} mirror${if (toProbe.size == 1) "" else "s"}…")
+                        onStatus?.invoke("Checking stream…")
                         val probed = toProbe.map { (candUrl, candRef) ->
                             async(Dispatchers.IO) { sem.withPermit { probeStream(candUrl, candRef) } }
                         }.awaitAll()
@@ -681,8 +681,8 @@ class Scraper(val cfg: SiteConfig, cacheDir: File? = null) {
             for (depth in 0..(cfg.maxCrawlDepth + 1)) {
                 if (frontier.isEmpty()) break
                 onStatus?.invoke(
-                    if (depth == 0) "Opening mirror page…"
-                    else "Scanning ${frontier.size} mirror link${if (frontier.size == 1) "" else "s"}…"
+                    if (depth == 0) "Loading stream…"
+                    else "Scanning links…"
                 )
 
                 val nextWave = ConcurrentHashMap<String, String>()
@@ -825,7 +825,7 @@ class Scraper(val cfg: SiteConfig, cacheDir: File? = null) {
                         .sortedByDescending { staticStreamScore(it.key) }
                         .take(10)
 
-                    onStatus?.invoke("Verifying ${toProbe.size} mirror${if (toProbe.size == 1) "" else "s"}…")
+                    onStatus?.invoke("Checking stream…")
 
                     val probed = toProbe.map { (candUrl, candRef) ->
                         async(Dispatchers.IO) {
