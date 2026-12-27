@@ -2484,14 +2484,47 @@ def is_direct_candidate(url: str) -> bool:
     )
 
 
-def _codec_rank(item: dict[str, Any]) -> int:
-    """0 = H.264, 1 = unknown, 2 = HEVC/AV1 (hardest for iOS Safari remux/playback)."""
+def _browser_format_rank(item: dict[str, Any]) -> int:
+    """0 = native MP4/HLS (non-HEVC), 1 = H.264/x264, 2 = unknown, 3 = HEVC/x265/AV1."""
+    url_no_q = str(item.get("url") or "").split("?", 1)[0].lower()
+    fn = str(item.get("fileName") or "").lower()
+    ct = str(item.get("contentType") or "").lower()
+    typ = str(item.get("type") or "").upper()
     hint = str(item.get("codecHint") or "").lower()
-    if hint == "h264":
+    is_hevc = hint in ("hevc", "av1") or bool(re.search(r"\b(?:x265|hevc|h\.?265|av1)\b", fn))
+    is_h264 = hint == "h264" or bool(re.search(r"\b(?:x264|h\.?264|avc)\b", fn))
+    is_hls_or_mp4 = (
+        typ in ("MP4", "HLS")
+        or "mp4" in ct
+        or "mpegurl" in ct
+        or url_no_q.endswith((".mp4", ".m3u8"))
+        or fn.endswith((".mp4", ".m3u8"))
+    )
+    if is_hls_or_mp4 and not is_hevc:
         return 0
-    if hint == "hevc":
-        return 2
-    return 1
+    if is_h264 and not is_hevc:
+        return 1
+    if is_hevc:
+        return 3
+    return 2
+
+
+def _cand_format_rank(srv: dict[str, Any]) -> int:
+    """Pre-resolve mirror preference: 0 = MP4/HLS, 1 = x264/H.264, 2 = unknown, 3 = x265/HEVC/10bit."""
+    txt = f"{srv.get('name') or ''} {srv.get('url') or ''} {srv.get('label') or ''}".lower()
+    is_hevc = bool(re.search(r"\b(?:x265|hevc|h\.?265|av1|10[\s._-]?bit|truehd|atmos)\b", txt))
+    if re.search(r"\.(?:mp4|m3u8)\b|\bmp4\b|\bhls\b", txt) and not is_hevc:
+        return 0
+    if re.search(r"\b(?:x264|h\.?264|avc)\b", txt) and not is_hevc:
+        return 1
+    if is_hevc:
+        return 3
+    return 2
+
+
+def _codec_rank(item: dict[str, Any]) -> int:
+    """0 = native MP4/HLS, 1 = H.264, 2 = unknown, 3 = HEVC/AV1."""
+    return _browser_format_rank(item)
 
 
 def _decode_atob_chain(raw: str) -> list[str]:
@@ -3247,7 +3280,7 @@ def find_best_working_stream(
     Supports movies AND exact series season/episode matching (skipping batch zips).
     Cached 10 minutes per (url, season, episode, only_1080, strict_1080, prefer_light).
     """
-    ck = f"play_best_v4:{url}:{1 if only_1080 else 0}:{1 if strict_1080 else 0}:{1 if prefer_light else 0}:s{season or 0}e{episode or 0}"
+    ck = f"play_best_v5:{url}:{1 if only_1080 else 0}:{1 if strict_1080 else 0}:{1 if prefer_light else 0}:s{season or 0}e{episode or 0}"
     cached = cache.get(ck)
     if cached is not None:
         return cached
@@ -3442,8 +3475,8 @@ def find_best_working_stream(
                         continue
                     det = parse_site_detail(markup, final_url, site)
                     cands = [s for s in det["servers"] if is_fast_1080(s)]
-                    # Prefer exact season label (including multi-season packs) + episode label + lightest size
-                    def _cand_size_key(s: dict[str, Any]) -> tuple[int, int, float, int]:
+                    # Prefer exact season label (including multi-season packs) + browser-native MP4/H.264 + lightest size
+                    def _cand_size_key(s: dict[str, Any]) -> tuple[int, int, int, float, int]:
                         nm = s.get("name", "")
                         matched_s, wrong_s = _title_covers_season(nm, season) if is_ep_query else (False, False)
                         season_miss = 0 if (not is_ep_query or matched_s) else (2 if wrong_s else 1)
@@ -3453,10 +3486,11 @@ def find_best_working_stream(
                             # iOS: strictly smallest valid 1080p GB first (>= 0.35 GB)
                             valid_gb = 0.0 if (isinstance(gb, (int, float)) and gb >= 0.35) else 1.0
                             size_val = float(gb) if isinstance(gb, (int, float)) and gb > 0 else 99.0
-                            return (season_miss, ep_hit, valid_gb, int(size_val * 100))
+                            return (season_miss, ep_hit, 0, valid_gb, int(size_val * 100))
+                        fmt_rank = _cand_format_rank(s)
                         has_good_size = isinstance(gb, (int, float)) and 0.3 <= gb <= 3.5
                         size_val = float(gb) if isinstance(gb, (int, float)) and gb > 0 else 99.0
-                        return (season_miss, ep_hit, 0.0 if has_good_size else 1.0, int(size_val * 100))
+                        return (season_miss, ep_hit, fmt_rank, 0.0 if has_good_size else 1.0, int(size_val * 100))
                     cands.sort(key=_cand_size_key)
                     for srv in cands[:6]:
                         hit = try_resolve_srv(srv)
@@ -3485,9 +3519,12 @@ def find_best_working_stream(
                         if 0.35 <= hit_gb <= 1.8:
                             break
                         wait_more = 2.5 if hit_gb <= 3.0 else 4.0
-                    elif is_r2 and 0.4 <= hit_gb <= 3.5:
-                        # PC: instant return for a light/mid (<= 3.5 GB) R2 link
+                    elif is_r2 and _browser_format_rank(hit) <= 1 and 0.4 <= hit_gb <= 3.5:
+                        # PC/browser: instant return only for a browser-native (MP4/HLS or H.264) light/mid R2 link
                         break
+                    elif _browser_format_rank(hit) >= 3:
+                        # HEVC/x265 hit: wait briefly so an MP4/H.264 link from another server can beat it
+                        wait_more = 3.5
                     elif not is_r2:
                         wait_more = 1.5
                     else:
@@ -3596,18 +3633,18 @@ def resolve_batch_working(
             continue
         candidates.append(srv)
 
-    # Prefer fast reliable hosts AND lightest playable 1080p file sizes (0.5 - 3.5 GB) first
-    def prio(s: dict[str, Any]) -> tuple[int, float, int]:
-        sid = str(s.get("siteId") or "").lower()
+    # Prefer browser-native MP4/HLS & H.264 first, then lightest playable 1080p file sizes (0.5 - 3.5 GB)
+    def prio(s: dict[str, Any]) -> tuple[int, int, float, int]:
         h = host_of(str(s.get("url") or ""))
         size_gb = s.get("sizeGb")
         gb_val = float(size_gb) if isinstance(size_gb, (int, float)) and size_gb > 0 else 99.0
         host_pen = 0 if ("greenmotors" in h or "mdrive" in h or "graph." in h or "hubcloud" in h or "fast-dl" in h) else 1
         if prefer_light:
             invalid = 0 if gb_val >= 0.35 else 1
-            return (invalid, gb_val, host_pen)
+            return (invalid, 0, gb_val, host_pen)
+        fmt_rank = _cand_format_rank(s)
         size_bucket = 0 if 0.5 <= gb_val <= 3.5 else (1 if gb_val <= 5.5 else 2)
-        return (size_bucket, gb_val, host_pen)
+        return (fmt_rank, size_bucket, gb_val, host_pen)
 
     candidates.sort(key=prio)
     batch = candidates[:max_check]
