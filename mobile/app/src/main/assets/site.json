@@ -1,0 +1,74 @@
+{
+  "baseUrl": "https://movies4u.fast",
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+  "referer": "https://movies4u.fast/",
+
+  "lists": [
+    { "title": "Latest", "url": "https://movies4u.fast/" },
+    { "title": "Bollywood", "url": "https://movies4u.fast/category/bollywood/" },
+    { "title": "Hollywood", "url": "https://movies4u.fast/category/hollywood/" },
+    { "title": "South Indian", "url": "https://movies4u.fast/category/south-indian/" },
+    { "title": "Dual Audio", "url": "https://movies4u.fast/category/dual-audio/" },
+    { "title": "Web Series", "url": "https://movies4u.fast/category/web-series/" },
+    { "title": "TV Show", "url": "https://movies4u.fast/category/tv-show/" }
+  ],
+  "searchUrlTemplate": "https://movies4u.fast/?s={query}",
+
+  "listItem": "article.entry-card",
+  "listTitle": "h2.entry-title a",
+  "listLink": "h2.entry-title a",
+  "listLinkAttr": "href",
+  "listPoster": "img",
+  "listPosterAttr": "src",
+
+  "detailTitle": "h1",
+  "detailPoster": "meta[property='og:image']",
+  "detailPosterAttr": "content",
+  "detailSynopsis": "h3.movie-title:contains(Storyline) + p",
+  "detailServer": "a[href*='mdrive']",
+  "detailServerLinkAttr": "href",
+  "detailServerNameAttr": "title",
+  "detailServerLabel": "h4",
+
+  "iframeSelector": "iframe",
+  "iframeAttr": "src",
+
+  "followHosts": [
+    "mdrive",
+    "vcloud",
+    "v-cloud",
+    "vdrive",
+    "v-drive",
+    "hubcloud",
+    "hubdrive",
+    "hubcdn",
+    "gamerxyt",
+    "gdflix",
+    "filepress",
+    "fpgo",
+    "gdtot",
+    "nexdrive",
+    "fastserver",
+    "fastcdn-dl",
+    "speed-dl",
+    "workers.dev",
+    "pages.dev",
+    "r2.dev",
+    "r2.cloudflarestorage.com",
+    "pixeldrain",
+    "gofile"
+  ],
+  "maxCrawlDepth": 5,
+  "maxFollowPerPage": 12,
+
+  "streamRegex": [
+    "https?://[^\"' <>]+\\.m3u8[^\"' <>]*",
+    "https?://[^\"' <>]+\\.mp4[^\"' <>]*",
+    "https?://[^\"' <>]+\\.mkv[^\"' <>]*",
+    "https?://[^\"' <>]*\\.r2\\.cloudflarestorage\\.com[^\"' <>]*",
+    "https?://[^\"' <>]*\\.r2\\.dev[^\"' <>]*",
+    "https?://[^\"' <>]*fastserver\\.instadl\\.rest[^\"' <>]*",
+    "https?://[^\"' <>]*speed-dl\\.mxgserver\\.workers\\.dev[^\"' <>]*",
+    "https?://[^\"' <>]*fastcdn-dl\\.pages\\.dev[^\"' <>]*"
+  ]
+}

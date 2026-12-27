@@ -1,0 +1,795 @@
+{
+  "sites": [
+    {
+      "id": "movies4u",
+      "name": "Movies4u",
+      "baseUrl": "https://movies4u.fan",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "referer": "https://movies4u.fan/",
+      "lists": [
+        {
+          "title": "Latest",
+          "url": "https://movies4u.fan/"
+        },
+        {
+          "title": "Bollywood",
+          "url": "https://movies4u.fan/category/bollywood/"
+        },
+        {
+          "title": "Hollywood",
+          "url": "https://movies4u.fan/category/hollywood/"
+        },
+        {
+          "title": "South Indian",
+          "url": "https://movies4u.fan/category/south-indian/"
+        },
+        {
+          "title": "Dual Audio",
+          "url": "https://movies4u.fan/category/dual-audio/"
+        },
+        {
+          "title": "Web Series",
+          "url": "https://movies4u.fan/category/web-series/"
+        },
+        {
+          "title": "TV Show",
+          "url": "https://movies4u.fan/category/tv-show/"
+        }
+      ],
+      "searchUrlTemplate": "https://movies4u.fan/?s={query}",
+      "listItem": "article.entry-card",
+      "listTitle": "h2.entry-title a",
+      "listLink": "h2.entry-title a",
+      "listLinkAttr": "href",
+      "listPoster": "img",
+      "listPosterAttr": "src",
+      "detailTitle": "h1",
+      "detailPoster": "meta[property='og:image']",
+      "detailPosterAttr": "content",
+      "detailSynopsis": "h3.movie-title:contains(Storyline) + p",
+      "detailServer": "a[href*='mdrive']",
+      "detailServerLinkAttr": "href",
+      "detailServerNameAttr": "title",
+      "detailServerLabel": "h4",
+      "iframeSelector": "iframe",
+      "iframeAttr": "src",
+      "followHosts": [
+        "mdrive",
+        "hblinks",
+        "vcloud",
+        "v-cloud",
+        "vdrive",
+        "v-drive",
+        "hubcloud",
+        "hubdrive",
+        "hubcdn",
+        "gamerxyt",
+        "gdflix",
+        "filepress",
+        "fpgo",
+        "gdtot",
+        "nexdrive",
+        "greenmotors",
+        "fastserver",
+        "fastcdn-dl",
+        "speed-dl",
+        "workers.dev",
+        "pages.dev",
+        "r2.dev",
+        "r2.cloudflarestorage.com",
+        "pixeldrain",
+        "gofile"
+      ],
+      "maxCrawlDepth": 5,
+      "maxFollowPerPage": 12,
+      "streamRegex": [
+        "https?://[^\"' <>]+\\.m3u8[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mp4[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mkv[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.cloudflarestorage\\.com[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastserver\\.instadl\\.rest[^\"' <>]*",
+        "https?://[^\"' <>]*speed-dl\\.mxgserver\\.workers\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastcdn-dl\\.pages\\.dev[^\"' <>]*"
+      ]
+    },
+    {
+      "id": "4khdhub",
+      "name": "4KHDHub",
+      "baseUrl": "https://4khdhub.lol",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "referer": "https://4khdhub.lol/",
+      "lists": [
+        {
+          "title": "Latest",
+          "url": "https://4khdhub.lol/"
+        },
+        {
+          "title": "Movies",
+          "url": "https://4khdhub.lol/category/movies/"
+        },
+        {
+          "title": "Hindi Movies",
+          "url": "https://4khdhub.lol/category/hindi-movies/"
+        },
+        {
+          "title": "English Movies",
+          "url": "https://4khdhub.lol/category/english-movies/"
+        },
+        {
+          "title": "Series",
+          "url": "https://4khdhub.lol/category/series/"
+        },
+        {
+          "title": "Hindi Series",
+          "url": "https://4khdhub.lol/category/hindi-series/"
+        },
+        {
+          "title": "Netflix",
+          "url": "https://4khdhub.lol/category/netflix/"
+        },
+        {
+          "title": "Prime Video",
+          "url": "https://4khdhub.lol/category/amazon_prime_video/"
+        }
+      ],
+      "searchUrlTemplate": "https://4khdhub.lol/?s={query}",
+      "listItem": "a.movie-card",
+      "listTitle": "h3.movie-card-title",
+      "listLink": "self",
+      "listLinkAttr": "href",
+      "listPoster": "img",
+      "listPosterAttr": "src",
+      "detailTitle": "h1.page-title",
+      "detailPoster": "meta[property='og:image']",
+      "detailPosterAttr": "content",
+      "detailSynopsis": "meta[name='description']",
+      "detailSynopsisAttr": "content",
+      "detailServer": ".download-item a[href*='greenmotors'], .download-item a[href*='hubcloud'], .download-item a[href*='hubdrive'], .download-item a[href*='gdflix'], .download-item a[href*='vcloud']",
+      "detailServerLinkAttr": "href",
+      "detailServerNameAttr": "title",
+      "detailServerLabel": "file-title",
+      "iframeSelector": "iframe",
+      "iframeAttr": "src",
+      "followHosts": [
+        "greenmotors",
+        "hblinks",
+        "hubcloud",
+        "hubdrive",
+        "hubcdn",
+        "gamerxyt",
+        "vcloud",
+        "v-cloud",
+        "vdrive",
+        "v-drive",
+        "gdflix",
+        "filepress",
+        "fpgo",
+        "gdtot",
+        "nexdrive",
+        "mdrive",
+        "fastserver",
+        "fastcdn-dl",
+        "speed-dl",
+        "workers.dev",
+        "pages.dev",
+        "r2.dev",
+        "r2.cloudflarestorage.com",
+        "pixeldrain",
+        "gofile"
+      ],
+      "maxCrawlDepth": 5,
+      "maxFollowPerPage": 12,
+      "streamRegex": [
+        "https?://[^\"' <>]+\\.m3u8[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mp4[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mkv[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.cloudflarestorage\\.com[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastserver\\.instadl\\.rest[^\"' <>]*",
+        "https?://[^\"' <>]*speed-dl\\.mxgserver\\.workers\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastcdn-dl\\.pages\\.dev[^\"' <>]*"
+      ]
+    },
+    {
+      "id": "hdhub4u",
+      "name": "HDHub4u",
+      "baseUrl": "https://new19.hdhub4u.cl",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "referer": "https://new19.hdhub4u.cl/",
+      "lists": [
+        {
+          "title": "Latest",
+          "url": "https://new19.hdhub4u.cl/"
+        },
+        {
+          "title": "Bollywood",
+          "url": "https://new19.hdhub4u.cl/category/bollywood-movies/"
+        },
+        {
+          "title": "Hollywood",
+          "url": "https://new19.hdhub4u.cl/category/hollywood-movies/"
+        },
+        {
+          "title": "South Hindi",
+          "url": "https://new19.hdhub4u.cl/category/south-hindi-movies/"
+        },
+        {
+          "title": "Web Series",
+          "url": "https://new19.hdhub4u.cl/category/category/web-series/"
+        },
+        {
+          "title": "Netflix",
+          "url": "https://new19.hdhub4u.cl/category/netflix/"
+        },
+        {
+          "title": "Prime Video",
+          "url": "https://new19.hdhub4u.cl/category/amazon-prime-video/"
+        },
+        {
+          "title": "JioHotstar",
+          "url": "https://new19.hdhub4u.cl/category/jiohotstar/"
+        },
+        {
+          "title": "HBO Max",
+          "url": "https://new19.hdhub4u.cl/category/hbo-max/"
+        }
+      ],
+      "searchUrlTemplate": "https://search.pingora.fyi/collections/post/documents/search?q={query}&query_by=post_title&per_page=24",
+      "searchType": "typesense",
+      "listItem": "li.thumb",
+      "listTitle": "figcaption a p",
+      "listLink": "figcaption a",
+      "listLinkAttr": "href",
+      "listPoster": "img",
+      "listPosterAttr": "src",
+      "detailTitle": "h1",
+      "detailPoster": "meta[property='og:image']",
+      "detailPosterAttr": "content",
+      "detailSynopsis": "meta[name='description']",
+      "detailSynopsisAttr": "content",
+      "detailServer": "a[href*='greenmotors'], a[href*='hubdrive'], a[href*='hubcloud'], a[href*='gdflix'], a[href*='vcloud']",
+      "detailServerLinkAttr": "href",
+      "detailServerNameAttr": "title",
+      "detailServerLabel": "h4",
+      "iframeSelector": "iframe",
+      "iframeAttr": "src",
+      "followHosts": [
+        "greenmotors",
+        "hblinks",
+        "hubcloud",
+        "hubdrive",
+        "hubcdn",
+        "gamerxyt",
+        "vcloud",
+        "v-cloud",
+        "vdrive",
+        "v-drive",
+        "gdflix",
+        "filepress",
+        "fpgo",
+        "gdtot",
+        "nexdrive",
+        "mdrive",
+        "fastserver",
+        "fastcdn-dl",
+        "speed-dl",
+        "workers.dev",
+        "pages.dev",
+        "r2.dev",
+        "r2.cloudflarestorage.com",
+        "pixeldrain",
+        "gofile"
+      ],
+      "maxCrawlDepth": 5,
+      "maxFollowPerPage": 12,
+      "streamRegex": [
+        "https?://[^\"' <>]+\\.m3u8[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mp4[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mkv[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.cloudflarestorage\\.com[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastserver\\.instadl\\.rest[^\"' <>]*",
+        "https?://[^\"' <>]*speed-dl\\.mxgserver\\.workers\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastcdn-dl\\.pages\\.dev[^\"' <>]*"
+      ]
+    },
+    {
+      "id": "moviesdrive",
+      "name": "MoviesDrive",
+      "baseUrl": "https://new7.moviesdrive.cyou",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "referer": "https://new7.moviesdrive.cyou/",
+      "lists": [
+        {
+          "title": "Latest",
+          "url": "https://new7.moviesdrive.cyou/"
+        },
+        {
+          "title": "Bollywood",
+          "url": "https://new7.moviesdrive.cyou/category/bollywood/"
+        },
+        {
+          "title": "Hollywood",
+          "url": "https://new7.moviesdrive.cyou/category/hollywood/"
+        },
+        {
+          "title": "South",
+          "url": "https://new7.moviesdrive.cyou/category/south/"
+        },
+        {
+          "title": "Dual Audio",
+          "url": "https://new7.moviesdrive.cyou/category/dual-audio/"
+        },
+        {
+          "title": "Netflix",
+          "url": "https://new7.moviesdrive.cyou/category/netflix/"
+        },
+        {
+          "title": "Prime Video",
+          "url": "https://new7.moviesdrive.cyou/category/amzn-prime-video/"
+        },
+        {
+          "title": "K-Drama",
+          "url": "https://new7.moviesdrive.cyou/category/k-drama/"
+        },
+        {
+          "title": "Hindi Dubbed",
+          "url": "https://new7.moviesdrive.cyou/category/hindi-dubbed/"
+        }
+      ],
+      "searchUrlTemplate": "https://new7.moviesdrive.cyou/search.php?q={query}&query_by=post_title&per_page=24",
+      "searchType": "typesense",
+      "listItem": "a:has(.poster-card)",
+      "listTitle": "p.poster-title",
+      "listLink": "self",
+      "listLinkAttr": "href",
+      "listPoster": "img",
+      "listPosterAttr": "src",
+      "detailTitle": "h1",
+      "detailPoster": "meta[property='og:image']",
+      "detailPosterAttr": "content",
+      "detailSynopsis": "meta[name='description']",
+      "detailSynopsisAttr": "content",
+      "detailServer": "a[href*='mdrive'], a[href*='moviesdrives'], a[href*='graph.'], a[href*='hubcloud'], a[href*='hubdrive'], a[href*='gdflix'], a[href*='vcloud']",
+      "detailServerLinkAttr": "href",
+      "detailServerNameAttr": "title",
+      "detailServerLabel": "h4",
+      "iframeSelector": "iframe",
+      "iframeAttr": "src",
+      "followHosts": [
+        "mdrive",
+        "hblinks",
+        "moviesdrives",
+        "graph.",
+        "greenmotors",
+        "hubcloud",
+        "hubdrive",
+        "hubcdn",
+        "gamerxyt",
+        "vcloud",
+        "v-cloud",
+        "vdrive",
+        "v-drive",
+        "gdflix",
+        "filepress",
+        "fpgo",
+        "gdtot",
+        "nexdrive",
+        "fastserver",
+        "fastcdn-dl",
+        "speed-dl",
+        "workers.dev",
+        "pages.dev",
+        "r2.dev",
+        "r2.cloudflarestorage.com",
+        "pixeldrain",
+        "gofile"
+      ],
+      "maxCrawlDepth": 5,
+      "maxFollowPerPage": 12,
+      "streamRegex": [
+        "https?://[^\"' <>]+\\.m3u8[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mp4[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mkv[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.cloudflarestorage\\.com[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastserver\\.instadl\\.rest[^\"' <>]*",
+        "https?://[^\"' <>]*speed-dl\\.mxgserver\\.workers\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastcdn-dl\\.pages\\.dev[^\"' <>]*"
+      ]
+    },
+    {
+      "id": "vegamovies",
+      "name": "VegaMovies",
+      "baseUrl": "https://vegamovies34.co.in",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "referer": "https://vegamovies34.co.in/",
+      "lists": [
+        {
+          "title": "Latest",
+          "url": "https://vegamovies34.co.in/"
+        },
+        {
+          "title": "Bollywood",
+          "url": "https://vegamovies34.co.in/bollywood-movies/"
+        },
+        {
+          "title": "Hollywood",
+          "url": "https://vegamovies34.co.in/hollywood-movies/"
+        },
+        {
+          "title": "Dual Audio",
+          "url": "https://vegamovies34.co.in/dual-audio-hindi-english-movies/"
+        },
+        {
+          "title": "South Hindi",
+          "url": "https://vegamovies34.co.in/dual-audio-hindi-english-movies/south-indian-dubbed-movies-download/"
+        },
+        {
+          "title": "Web Series",
+          "url": "https://vegamovies34.co.in/tv-shows/web-series-hindi/"
+        },
+        {
+          "title": "Hindi TV",
+          "url": "https://vegamovies34.co.in/tv-shows/hindi-dubbed-tv-shows/"
+        },
+        {
+          "title": "Telugu",
+          "url": "https://vegamovies34.co.in/telugu-movies-free-download/"
+        },
+        {
+          "title": "Tamil",
+          "url": "https://vegamovies34.co.in/tamil-movies/"
+        }
+      ],
+      "searchUrlTemplate": "https://vegamovies34.co.in/index.php?do=search&subaction=search&story={query}",
+      "listItem": "article.post-item",
+      "listTitle": "h3.entry-title a",
+      "listLink": "h3.entry-title a",
+      "listLinkAttr": "href",
+      "listPoster": "img",
+      "listPosterAttr": "src",
+      "detailTitle": "h1",
+      "detailPoster": "meta[property='og:image']",
+      "detailPosterAttr": "content",
+      "detailSynopsis": "meta[name='description']",
+      "detailSynopsisAttr": "content",
+      "detailServer": ".download-links-div a[href], a[href*='nexdrive'], a[href*='fast-dl'], a[href*='mdrive'], a[href*='hubcloud'], a[href*='hubdrive'], a[href*='gdflix'], a[href*='vcloud']",
+      "detailServerLinkAttr": "href",
+      "detailServerNameAttr": "title",
+      "detailServerLabel": "h3",
+      "iframeSelector": "iframe",
+      "iframeAttr": "src",
+      "followHosts": [
+        "nexdrive",
+        "fast-dl",
+        "mdrive",
+        "hblinks",
+        "moviesdrives",
+        "greenmotors",
+        "hubcloud",
+        "hubdrive",
+        "hubcdn",
+        "gamerxyt",
+        "vcloud",
+        "v-cloud",
+        "vdrive",
+        "v-drive",
+        "gdflix",
+        "filepress",
+        "fpgo",
+        "gdtot",
+        "fastserver",
+        "fastcdn-dl",
+        "speed-dl",
+        "workers.dev",
+        "pages.dev",
+        "r2.dev",
+        "r2.cloudflarestorage.com",
+        "pixeldrain",
+        "gofile"
+      ],
+      "maxCrawlDepth": 5,
+      "maxFollowPerPage": 12,
+      "streamRegex": [
+        "https?://[^\"' <>]+\\.m3u8[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mp4[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mkv[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.cloudflarestorage\\.com[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastserver\\.instadl\\.rest[^\"' <>]*",
+        "https?://[^\"' <>]*speed-dl\\.mxgserver\\.workers\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastcdn-dl\\.pages\\.dev[^\"' <>]*"
+      ]
+    },
+    {
+      "id": "extramovies",
+      "name": "ExtraMovies",
+      "baseUrl": "https://extramovies.futbol",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "referer": "https://extramovies.futbol/",
+      "lists": [
+        {
+          "title": "Latest",
+          "url": "https://extramovies.futbol/"
+        },
+        {
+          "title": "Hindi Movies",
+          "url": "https://extramovies.futbol/category/hindi-movies/"
+        },
+        {
+          "title": "South Movies",
+          "url": "https://extramovies.futbol/category/south-movies/"
+        },
+        {
+          "title": "Dual Audio",
+          "url": "https://extramovies.futbol/category/dual-audio-movies/"
+        },
+        {
+          "title": "Hindi Dubbed",
+          "url": "https://extramovies.futbol/category/hindi-dubbed-movies/"
+        },
+        {
+          "title": "English Movies",
+          "url": "https://extramovies.futbol/category/english-movies/"
+        },
+        {
+          "title": "Tamil",
+          "url": "https://extramovies.futbol/category/tamil-movies/"
+        },
+        {
+          "title": "Telugu",
+          "url": "https://extramovies.futbol/category/telegu-movies/"
+        },
+        {
+          "title": "Web Series",
+          "url": "https://extramovies.futbol/category/web-series/"
+        },
+        {
+          "title": "TV Shows",
+          "url": "https://extramovies.futbol/category/tv-shows/"
+        }
+      ],
+      "searchUrlTemplate": "https://extramovies.futbol/?s={query}",
+      "listItem": "a:has(.poster-card)",
+      "listTitle": "p.poster-title",
+      "listLink": "self",
+      "listLinkAttr": "href",
+      "listPoster": "img",
+      "listPosterAttr": "src",
+      "detailTitle": "h1.post-title .material-text",
+      "detailPoster": "main.page-body img",
+      "detailPosterAttr": "src",
+      "detailSynopsis": "meta[name='description']",
+      "detailSynopsisAttr": "content",
+      "detailServer": "a[href*='mobilejsr']",
+      "detailServerLinkAttr": "href",
+      "detailServerNameAttr": "title",
+      "detailServerLabel": "h3",
+      "detailServerExclude": [
+        "screenshoot",
+        "screenshot",
+        "trailer"
+      ],
+      "iframeSelector": "iframe",
+      "iframeAttr": "src",
+      "followHosts": [
+        "mobilejsr",
+        "hubcloud",
+        "hubdrive",
+        "hubcdn",
+        "gamerxyt",
+        "vcloud",
+        "v-cloud",
+        "vdrive",
+        "v-drive",
+        "gdflix",
+        "filepress",
+        "fpgo",
+        "gdtot",
+        "nexdrive",
+        "mdrive",
+        "hblinks",
+        "greenmotors",
+        "fastserver",
+        "fastcdn-dl",
+        "speed-dl",
+        "workers.dev",
+        "pages.dev",
+        "r2.dev",
+        "r2.cloudflarestorage.com",
+        "pixeldrain",
+        "gofile"
+      ],
+      "maxCrawlDepth": 5,
+      "maxFollowPerPage": 12,
+      "streamRegex": [
+        "https?://[^\"' <>]+\\.m3u8[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mp4[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mkv[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.cloudflarestorage\\.com[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastserver\\.instadl\\.rest[^\"' <>]*",
+        "https?://[^\"' <>]*speed-dl\\.mxgserver\\.workers\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastcdn-dl\\.pages\\.dev[^\"' <>]*"
+      ]
+    },
+    {
+      "id": "katmoviehd",
+      "name": "KatMovieHD",
+      "baseUrl": "https://new3.katmoviehd.top",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "referer": "https://new3.katmoviehd.top/",
+      "pageFormat": "sveltekit",
+      "searchType": "sveltekit",
+      "lists": [
+        {
+          "title": "Latest",
+          "url": "https://new3.katmoviehd.top/"
+        },
+        {
+          "title": "Bollywood",
+          "url": "https://new3.katmoviehd.top/category/bollywood"
+        },
+        {
+          "title": "Dubbed Movies",
+          "url": "https://new3.katmoviehd.top/category/dubbed-movie"
+        },
+        {
+          "title": "South Indian",
+          "url": "https://new3.katmoviehd.top/category/south-indian"
+        },
+        {
+          "title": "Dual Audio",
+          "url": "https://new3.katmoviehd.top/category/dual-audio"
+        },
+        {
+          "title": "4K UHD",
+          "url": "https://new3.katmoviehd.top/category/4k-uhd"
+        },
+        {
+          "title": "Hindi Web Series",
+          "url": "https://new3.katmoviehd.top/category/hindi-webseries"
+        },
+        {
+          "title": "TV Series Dubbed",
+          "url": "https://new3.katmoviehd.top/category/tv-series-dubbed"
+        },
+        {
+          "title": "Netflix",
+          "url": "https://new3.katmoviehd.top/category/netflix"
+        },
+        {
+          "title": "Prime Video",
+          "url": "https://new3.katmoviehd.top/category/amazon-prime"
+        },
+        {
+          "title": "HBO Max",
+          "url": "https://new3.katmoviehd.top/category/hbo-max"
+        }
+      ],
+      "searchUrlTemplate": "https://new3.katmoviehd.top/?q={query}",
+      "listItem": "article",
+      "listTitle": "h2",
+      "listLink": "a",
+      "listLinkAttr": "href",
+      "listPoster": "img",
+      "listPosterAttr": "src",
+      "detailTitle": "h1",
+      "detailPoster": "img[src*='tmdb'], img[src]",
+      "detailPosterAttr": "src",
+      "detailSynopsis": "h2:contains(Storyline) + p",
+      "detailServer": "a[href*='links.kmhd.me/file/'], a[href*='gdflix'], a[href*='gd.kmhd.me'], a[href*='hubcloud'], a[href*='hubdrive'], a[href*='vcloud']",
+      "detailServerLinkAttr": "href",
+      "detailServerNameAttr": "title",
+      "detailServerLabel": "h2",
+      "iframeSelector": "iframe",
+      "iframeAttr": "src",
+      "followHosts": [
+        "links.kmhd.me",
+        "kmhd.me",
+        "gd.kmhd.me",
+        "katdrive",
+        "hubcloud",
+        "hubdrive",
+        "hubcdn",
+        "gamerxyt",
+        "vcloud",
+        "v-cloud",
+        "vdrive",
+        "v-drive",
+        "gdflix",
+        "filepress",
+        "fpgo",
+        "gdtot",
+        "nexdrive",
+        "mdrive",
+        "hblinks",
+        "greenmotors",
+        "fastserver",
+        "fastcdn-dl",
+        "speed-dl",
+        "workers.dev",
+        "pages.dev",
+        "r2.dev",
+        "r2.cloudflarestorage.com",
+        "pixeldrain",
+        "gofile"
+      ],
+      "maxCrawlDepth": 5,
+      "maxFollowPerPage": 12,
+      "streamRegex": [
+        "https?://[^\"' <>]+\\.m3u8[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mp4[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mkv[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.cloudflarestorage\\.com[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastserver\\.instadl\\.rest[^\"' <>]*",
+        "https?://[^\"' <>]*speed-dl\\.mxgserver\\.workers\\.dev[^\"' <>]*",
+        "https?://[^\"' <>]*fastcdn-dl\\.pages\\.dev[^\"' <>]*"
+      ]
+    },
+    {
+      "id": "mkvhub",
+      "name": "MkvHub",
+      "baseUrl": "https://www.mkvhub.rest",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "referer": "https://www.mkvhub.rest/",
+      "lists": [
+        {
+          "title": "Latest",
+          "url": "https://www.mkvhub.rest/"
+        }
+      ],
+      "searchUrlTemplate": "https://www.mkvhub.rest/?s={query}",
+      "listItem": "figure",
+      "listTitle": "figcaption a",
+      "listLink": "figcaption a",
+      "listLinkAttr": "href",
+      "listPoster": "img",
+      "listPosterAttr": "src",
+      "detailTitle": "h1",
+      "detailPoster": "img[src*='imgurworld']",
+      "detailPosterAttr": "src",
+      "detailSynopsis": "meta[name='description']",
+      "detailSynopsisAttr": "content",
+      "detailServer": "a[href*='linkszilla'], a[href*='hubcloud'], a[href*='hubdrive'], a[href*='gdflix']",
+      "detailServerLinkAttr": "href",
+      "detailServerNameAttr": "title",
+      "detailServerLabel": "h3, p",
+      "iframeSelector": "iframe",
+      "iframeAttr": "src",
+      "followHosts": [
+        "linkszilla",
+        "hubcloud",
+        "hubdrive",
+        "hubcdn",
+        "gamerxyt",
+        "vcloud",
+        "v-cloud",
+        "vdrive",
+        "v-drive",
+        "gdflix",
+        "filepress",
+        "fpgo",
+        "gdtot",
+        "workers.dev",
+        "pages.dev",
+        "r2.dev",
+        "r2.cloudflarestorage.com",
+        "pixeldrain",
+        "gofile"
+      ],
+      "maxCrawlDepth": 5,
+      "maxFollowPerPage": 12,
+      "streamRegex": [
+        "https?://[^\"' <>]+\\.m3u8[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mp4[^\"' <>]*",
+        "https?://[^\"' <>]+\\.mkv[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.cloudflarestorage\\.com[^\"' <>]*",
+        "https?://[^\"' <>]*\\.r2\\.dev[^\"' <>]*"
+      ]
+    }
+  ]
+}
