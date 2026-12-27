@@ -1080,7 +1080,7 @@ def cm_search(query: str) -> list[dict[str, Any]]:
 
 
 def cm_detail(cm_url: str) -> dict[str, Any]:
-    ck = f"cm_detail:{cm_url}"
+    ck = f"cm_detail_v2:{cm_url}"
     cached = cache.get(ck)
     if cached is not None:
         return cached
@@ -1090,7 +1090,8 @@ def cm_detail(cm_url: str) -> dict[str, Any]:
     root = cm_fetch_json(f"{CINEMETA_BASE}/meta/{typ}/{imdb_id}.json")
     m = root.get("meta") or {}
     title = (m.get("name") or imdb_id).strip()
-    ym = YEAR_RX.search(str(m.get("releaseInfo") or ""))
+    rel_raw = str(m.get("releaseInfo") or "").strip()
+    ym = YEAR_RX.search(rel_raw)
     year = ym.group(1) if ym else None
     poster = m.get("poster") or m.get("background") or None
     backdrop = m.get("background") or poster
@@ -1115,6 +1116,7 @@ def cm_detail(cm_url: str) -> dict[str, Any]:
         raw_vids = m.get("videos") or []
         seen_se: set[tuple[int, int]] = set()
         s_set: set[int] = set()
+        ep_years: list[int] = []
         for v in raw_vids:
             if not isinstance(v, dict):
                 continue
@@ -1127,16 +1129,31 @@ def cm_detail(cm_url: str) -> dict[str, Any]:
                 continue
             seen_se.add((sn, en))
             s_set.add(sn)
+            rel_d = str(v.get("released") or "")[:10]
+            eym = YEAR_RX.search(rel_d)
+            if eym:
+                ep_years.append(int(eym.group(1)))
             episodes_list.append({
                 "season": sn,
                 "episode": en,
                 "title": str(v.get("title") or v.get("name") or f"Episode {en}").strip(),
                 "overview": str(v.get("overview") or v.get("description") or "").strip(),
                 "thumbnail": v.get("thumbnail") or poster,
-                "released": str(v.get("released") or "")[:10],
+                "released": rel_d,
             })
         episodes_list.sort(key=lambda e: (e["season"], e["episode"]))
         seasons_list = sorted(s_set)
+        # Preserve full series year range (e.g. "2022–2026" or "2022–") so newer seasons pass year checks
+        rel_yrs = [int(y) for y in YEAR_RX.findall(rel_raw)]
+        ongoing = bool(re.search(r"[-–—]\s*$", rel_raw)) or str(m.get("status") or "").lower() in ("continuing", "ongoing", "in production")
+        all_yrs = sorted(set(rel_yrs + ep_years))
+        if all_yrs:
+            if ongoing:
+                year = f"{all_yrs[0]}–"
+            elif all_yrs[-1] > all_yrs[0]:
+                year = f"{all_yrs[0]}–{all_yrs[-1]}"
+            else:
+                year = str(all_yrs[0])
     out = {
         "title": title,
         "year": year,
@@ -2311,6 +2328,30 @@ def _match_score(entry_title: str, target_title: str, target_year: str | None, i
     return int(ratio * 100) + exact_bonus + year_bonus
 
 
+_SEASON_RANGE_RX = re.compile(
+    r"\b(?:Seasons?|S)\s*0*(\d{1,2})\s*(?:[-–—]|to|&)\s*(?:Seasons?|S)?\s*0*(\d{1,2})\b",
+    re.I,
+)
+
+
+def _title_covers_season(text: str, target_season: int) -> tuple[bool, bool]:
+    """Returns (explicitly_matches, explicitly_wrong) handling multi-season packs like 'Season 1 - 2'."""
+    raw = text or ""
+    rng = _SEASON_RANGE_RX.search(raw)
+    if rng:
+        s1, s2 = int(rng.group(1)), int(rng.group(2))
+        lo, hi = (s1, s2) if s1 <= s2 else (s2, s1)
+        if lo <= target_season <= hi:
+            return True, False
+        return False, True
+    nums = [int(x) for x in SEASON_RX.findall(raw)]
+    if not nums:
+        return False, False
+    if target_season in nums:
+        return True, False
+    return False, True
+
+
 def fanout_servers_for_title(title: str, year: str | None, is_series: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Returns (servers, site_statuses)."""
     sites = load_sites()
@@ -2318,19 +2359,39 @@ def fanout_servers_for_title(title: str, year: str | None, is_series: bool = Fal
     def query_one(site: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         sid = site["id"]
         sname = site["name"]
-        q = f"{title} {year}".strip() if year else title
-        sr = search_site(site, q)
-        if not sr["items"] and year:
-            sr = search_site(site, title)
-        if sr["error"]:
-            return [], {"siteId": sid, "siteName": sname, "count": 0, "error": sr["error"]}
-        scored = []
-        for it in sr["items"]:
-            sc = _match_score(it["title"], title, year, is_series=is_series)
-            if sc >= 70:
-                scored.append((sc, it))
-        scored.sort(key=lambda x: x[0], reverse=True)
-        matched_pages = [it for _, it in scored[:2]]
+        # For WordPress/HTML sites, searching "From 2022" can return unrelated 2022 posts with 0 title matches.
+        # Fall back to bare title whenever no result scores >= 70 (not just when items is empty).
+        y_first = (YEAR_RX.findall(str(year or "")) or [""])[0]
+        queries = [title] if is_series else ([f"{title} {y_first}".strip(), title] if y_first else [title])
+        seen_q: set[str] = set()
+        scored: list[tuple[int, dict[str, Any]]] = []
+        last_err = None
+        for q in queries:
+            if not q or q.lower() in seen_q:
+                continue
+            seen_q.add(q.lower())
+            sr = search_site(site, q)
+            if sr["error"]:
+                last_err = sr["error"]
+                continue
+            cur_scored = []
+            for it in sr["items"]:
+                sc = _match_score(it["title"], title, year, is_series=is_series)
+                if sc >= 70:
+                    cur_scored.append((sc, it))
+            if cur_scored:
+                scored.extend(cur_scored)
+                break
+        if not scored and last_err:
+            return [], {"siteId": sid, "siteName": sname, "count": 0, "error": last_err}
+        # Deduplicate matched pages by URL, keeping highest score
+        by_url: dict[str, tuple[int, dict[str, Any]]] = {}
+        for sc, it in scored:
+            u = it.get("url") or ""
+            if u and (u not in by_url or sc > by_url[u][0]):
+                by_url[u] = (sc, it)
+        scored_dedup = sorted(by_url.values(), key=lambda x: x[0], reverse=True)
+        matched_pages = [it for _, it in scored_dedup[:(4 if is_series else 2)]]
         collected: list[dict[str, Any]] = []
         if str(site.get("searchType") or "").lower() == "netmirror":
             for page in matched_pages[:1]:
@@ -3183,7 +3244,7 @@ def find_best_working_stream(
     Supports movies AND exact series season/episode matching (skipping batch zips).
     Cached 10 minutes per (url, season, episode, only_1080, strict_1080, prefer_light).
     """
-    ck = f"play_best_v3:{url}:{1 if only_1080 else 0}:{1 if strict_1080 else 0}:{1 if prefer_light else 0}:s{season or 0}e{episode or 0}"
+    ck = f"play_best_v4:{url}:{1 if only_1080 else 0}:{1 if strict_1080 else 0}:{1 if prefer_light else 0}:s{season or 0}e{episode or 0}"
     cached = cache.get(ck)
     if cached is not None:
         return cached
@@ -3198,11 +3259,8 @@ def find_best_working_stream(
         # Never grab full-season batch/zip archives for single-episode playback
         if any(z in low for z in ("batch", "zip", "complete zip", ".zip")):
             return False
-        sm = SEASON_RX.search(text or "")
-        if sm:
-            return int(sm.group(1)) == season
-        # If no season tag in link itself, allow (caller filters post title too)
-        return True
+        _, wrong = _title_covers_season(text or "", season)
+        return not wrong
 
     def _matches_episode_file(fname: str) -> bool:
         if not is_ep_query or not fname:
@@ -3243,6 +3301,14 @@ def find_best_working_stream(
                 if pst < 400 and not is_challenge_page(page_html, pst):
                     ep_links = extract_episode_links_from_page(page_html, final_u, episode)
                     if ep_links:
+                        def _ep_host_rank(link_u: str) -> int:
+                            lh = host_of(link_u)
+                            if any(k in lh for k in ("vcloud", "hubcloud", "gdflix", "filebee", "pixeldrain")):
+                                return 0
+                            if "mdrive." in lh and "/file/" in link_u:
+                                return 2
+                            return 1
+                        ep_links.sort(key=_ep_host_rank)
                         target_urls = ep_links[:4]
                         ref = final_u
             except Exception:
@@ -3308,24 +3374,43 @@ def find_best_working_stream(
         sites.sort(key=lambda s: order.get(s["id"], 9))
 
         def race_site(site: dict[str, Any]) -> dict[str, Any] | None:
-            q = f"{title} Season {season}" if is_ep_query else (f"{title} {year}".strip() if year else title)
-            sr = search_site(site, q)
-            if not sr["items"]:
-                sr = search_site(site, title)
-            if sr["error"] or not sr["items"]:
-                return None
-            scored = []
-            for it in sr["items"]:
-                sc = _match_score(it["title"], title, year, is_series=is_target_series)
-                if sc < 70:
+            y_first = (YEAR_RX.findall(str(year or "")) or [""])[0]
+            # WordPress search treats "From Season 1" as OR (returning unrelated shows!).
+            # Always fall back to bare title whenever no result scores >= 70 for the target title & season.
+            queries = (
+                [title, f"{title} Season {season}"]
+                if is_ep_query
+                else ([f"{title} {y_first}".strip(), title] if y_first else [title])
+            )
+            scored: list[tuple[int, dict[str, Any]]] = []
+            seen_urls: set[str] = set()
+            seen_q: set[str] = set()
+            for q in queries:
+                if not q or q.lower() in seen_q:
                     continue
-                if is_ep_query:
-                    sm = SEASON_RX.search(it["title"])
-                    if sm and int(sm.group(1)) == season:
-                        sc += 50
-                    elif sm and int(sm.group(1)) != season:
+                seen_q.add(q.lower())
+                sr = search_site(site, q)
+                if sr["error"] or not sr["items"]:
+                    continue
+                for it in sr["items"]:
+                    iu = it.get("url") or ""
+                    if not iu or iu in seen_urls:
                         continue
-                scored.append((sc, it))
+                    sc = _match_score(it["title"], title, year, is_series=is_target_series)
+                    if sc < 70:
+                        continue
+                    if is_ep_query:
+                        matched_s, wrong_s = _title_covers_season(it["title"], season)
+                        if wrong_s:
+                            continue
+                        if matched_s:
+                            sc += 50
+                    seen_urls.add(iu)
+                    scored.append((sc, it))
+                if scored:
+                    break
+            if not scored:
+                return None
             scored.sort(key=lambda x: x[0], reverse=True)
             if str(site.get("searchType") or "").lower() == "netmirror":
                 for _, page in scored[:2]:
@@ -3354,11 +3439,11 @@ def find_best_working_stream(
                         continue
                     det = parse_site_detail(markup, final_url, site)
                     cands = [s for s in det["servers"] if is_fast_1080(s)]
-                    # Prefer exact season label + episode label + lightest size
+                    # Prefer exact season label (including multi-season packs) + episode label + lightest size
                     def _cand_size_key(s: dict[str, Any]) -> tuple[int, int, float, int]:
                         nm = s.get("name", "")
-                        sm2 = SEASON_RX.search(nm)
-                        season_miss = 0 if (not is_ep_query or (sm2 and int(sm2.group(1)) == season)) else 1
+                        matched_s, wrong_s = _title_covers_season(nm, season) if is_ep_query else (False, False)
+                        season_miss = 0 if (not is_ep_query or matched_s) else (2 if wrong_s else 1)
                         ep_hit = 0 if (is_ep_query and re.search(rf"\b(?:episode|ep|e)\s*0*{episode}\b", nm, re.I)) else 1
                         gb = s.get("sizeGb")
                         if prefer_light:
@@ -3370,7 +3455,7 @@ def find_best_working_stream(
                         size_val = float(gb) if isinstance(gb, (int, float)) and gb > 0 else 99.0
                         return (season_miss, ep_hit, 0.0 if has_good_size else 1.0, int(size_val * 100))
                     cands.sort(key=_cand_size_key)
-                    for srv in cands[:4]:
+                    for srv in cands[:6]:
                         hit = try_resolve_srv(srv)
                         if hit:
                             return hit
