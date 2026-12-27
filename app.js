@@ -2286,28 +2286,43 @@
     state.all1080Loading = true;
     const stEl = $("all1080Status");
     const btn = $("loadAll1080Btn");
-    if (stEl) stEl.textContent = "Scanning all servers for verified 1080p links…";
+    const t0 = performance.now();
+    const tick = setInterval(() => {
+      if (stEl && state.all1080Loading) {
+        const sec = ((performance.now() - t0) / 1000).toFixed(1);
+        stEl.textContent = `Scanning servers for verified 1080p links… (${sec}s)`;
+      }
+    }, 500);
+    if (stEl) stEl.textContent = "Scanning servers for verified 1080p links…";
     if (btn) { btn.disabled = true; btn.textContent = "Scanning…"; }
+    const ac = new AbortController();
+    const abortTimer = setTimeout(() => { try { ac.abort(); } catch {} }, 26000);
     try {
-      const det = await apiJson(`/api/detail?url=${encodeURIComponent(item.url)}&site=${encodeURIComponent(item.siteId || "")}`);
+      const det = await apiJson(`/api/detail?url=${encodeURIComponent(item.url)}&site=${encodeURIComponent(item.siteId || "")}`, { signal: ac.signal });
       const allServers = det.servers || [];
       if (!allServers.length) {
         if (stEl) stEl.textContent = "No additional mirrors found across servers.";
         state.all1080LoadedFor = key;
         return;
       }
+      const batchBody = {
+        servers: allServers,
+        only1080: true,
+        maxCheck: 10,
+        preferLight: IS_IOS_SAFARI,
+        title: det.title || item.title || "",
+        year: det.year || item.year || "",
+        isSeries: Boolean(state.currentEpisode || isSeriesItem(item))
+      };
+      if (state.currentEpisode) {
+        batchBody.season = state.currentEpisode.season;
+        batchBody.episode = state.currentEpisode.episode;
+      }
       const batchRes = await apiJson("/api/resolve-batch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          servers: allServers,
-          only1080: true,
-          maxCheck: 18,
-          preferLight: IS_IOS_SAFARI,
-          title: det.title || item.title || "",
-          year: det.year || item.year || "",
-          isSeries: Boolean(state.currentEpisode || isSeriesItem(item))
-        })
+        signal: ac.signal,
+        body: JSON.stringify(batchBody)
       });
       if (state.selectedItem !== item) return;
       const found = batchRes.streams || [];
@@ -2329,12 +2344,19 @@
       state.all1080LoadedFor = key;
       syncStreamSelectOptions();
       renderSettings1080List();
+      const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
       if (stEl) {
-        stEl.textContent = `Showing ${merged.length} verified working 1080p link${merged.length === 1 ? "" : "s"} (checked ${batchRes.checkedCount || 0} mirror${batchRes.checkedCount === 1 ? "" : "s"}).`;
+        stEl.textContent = `Showing ${merged.length} verified working 1080p link${merged.length === 1 ? "" : "s"} in ${elapsed}s (checked ${batchRes.checkedCount || 0} mirror${batchRes.checkedCount === 1 ? "" : "s"}).`;
       }
     } catch (e) {
-      if (stEl) stEl.textContent = `Scan error: ${e.message || "failed"}`;
+      if (stEl) {
+        stEl.textContent = e && e.name === "AbortError"
+          ? "Scan timed out (26s) — try Refresh."
+          : `Scan error: ${e.message || "failed"}`;
+      }
     } finally {
+      clearInterval(tick);
+      clearTimeout(abortTimer);
       state.all1080Loading = false;
       if (btn) { btn.disabled = false; btn.textContent = "Refresh"; }
     }

@@ -3614,8 +3614,12 @@ def resolve_batch_working(
     target_title: str = "",
     target_year: str | None = None,
     is_series: bool = False,
+    season: int | None = None,
+    episode: int | None = None,
+    deadline_sec: float = 14.0,
 ) -> dict[str, Any]:
-    """Resolves candidate mirrors in parallel and returns ONLY verified working streams."""
+    """Resolves candidate mirrors in parallel (with a hard deadline & episode filtering) and returns ONLY verified working streams."""
+    is_ep_query = bool(season is not None and season > 0 and episode is not None and episode > 0)
     candidates: list[dict[str, Any]] = []
     skipped_challenge = 0
     for srv in servers:
@@ -3627,67 +3631,139 @@ def resolve_batch_working(
             skipped_challenge += 1
             continue
         name = str(srv.get("name") or "")
+        post_title = str(srv.get("postTitle") or "")
         q = str(srv.get("quality") or "")
         is_1080 = q.lower() == "1080p" or bool(re.search(r"\b1080p\b", name, re.I))
         if only_1080 and not is_1080:
             continue
+        if is_ep_query:
+            low_np = f"{name} {post_title}".lower()
+            if any(z in low_np for z in ("batch", "zip", "complete zip", ".zip")):
+                continue
+            _, wrong_s = _title_covers_season(f"{post_title} {name}", int(season))
+            if wrong_s:
+                continue
         candidates.append(srv)
 
-    # Prefer browser-native MP4/HLS & H.264 first, then lightest playable 1080p file sizes (0.5 - 3.5 GB)
-    def prio(s: dict[str, Any]) -> tuple[int, int, float, int]:
+    # Prefer exact season match (for series), browser-native MP4/HLS & H.264, then lightest playable 1080p file sizes (0.5 - 3.5 GB)
+    def prio(s: dict[str, Any]) -> tuple[int, int, int, float, int]:
         h = host_of(str(s.get("url") or ""))
         size_gb = s.get("sizeGb")
         gb_val = float(size_gb) if isinstance(size_gb, (int, float)) and size_gb > 0 else 99.0
-        host_pen = 0 if ("greenmotors" in h or "mdrive" in h or "graph." in h or "hubcloud" in h or "fast-dl" in h) else 1
+        host_pen = 0 if ("greenmotors" in h or "mdrive" in h or "graph." in h or "hubcloud" in h or "fast-dl" in h or "vcloud" in h) else 1
+        season_pen = 0
+        if is_ep_query:
+            nm = f"{s.get('postTitle') or ''} {s.get('name') or ''}"
+            matched_s, _ = _title_covers_season(nm, int(season))
+            ep_hit = 0 if re.search(rf"\b(?:episode|ep|e)\s*0*{int(episode)}\b", nm, re.I) else 1
+            season_pen = (0 if matched_s else 2) + ep_hit
         if prefer_light:
             invalid = 0 if gb_val >= 0.35 else 1
-            return (invalid, 0, gb_val, host_pen)
+            return (season_pen, invalid, 0, gb_val, host_pen)
         fmt_rank = _cand_format_rank(s)
         size_bucket = 0 if 0.5 <= gb_val <= 3.5 else (1 if gb_val <= 5.5 else 2)
-        return (fmt_rank, size_bucket, gb_val, host_pen)
+        return (season_pen, fmt_rank, size_bucket, gb_val, host_pen)
 
     candidates.sort(key=prio)
     batch = candidates[:max_check]
+
+    ck_sig = hashlib.sha1(
+        json.dumps(
+            {
+                "u": [str(s.get("url") or "") for s in batch],
+                "o": only_1080,
+                "l": prefer_light,
+                "t": target_title,
+                "y": target_year or "",
+                "sr": is_series,
+                "s": season or 0,
+                "e": episode or 0,
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+    ck = f"resolve_batch_v2:{ck_sig}"
+    cached = cache.get(ck)
+    if cached is not None:
+        return cached
+
+    def _matches_ep_file(fname: str) -> bool:
+        if not is_ep_query or not fname:
+            return True
+        m = _EP_FILE_RX.search(fname)
+        if not m:
+            return False
+        if m.group(1) and m.group(2):
+            return int(m.group(1)) == int(season) and int(m.group(2)) == int(episode)
+        if m.group(3):
+            return int(m.group(3)) == int(episode)
+        return True
 
     def resolve_one(srv: dict[str, Any]) -> list[dict[str, Any]]:
         u = str(srv.get("url") or "")
         sid = str(srv.get("siteId") or "")
         site = find_site(sid) or infer_site_for_url(u)
         ref = (site.get("referer") if site else "") or (origin_of(u) + "/")
-        try:
-            r = resolve_streams(u, ref, max_depth=4)
-        except Exception:
-            return []
+        target_urls = [u]
+        if is_ep_query and any(k in host_of(u) for k in ("mdrive", "hblinks", "moviesdrives", "nexdrive", "greenmotors")):
+            try:
+                page_html, final_u, pst = fetch_text(u, ref, timeout=7.0)
+                if pst < 400 and not is_challenge_page(page_html, pst):
+                    ep_links = extract_episode_links_from_page(page_html, final_u, int(episode))
+                    if ep_links:
+                        ep_links.sort(key=lambda lk: 0 if any(k in host_of(lk) for k in ("vcloud", "hubcloud", "gdflix", "filebee", "pixeldrain")) else (2 if "mdrive." in host_of(lk) and "/file/" in lk else 1))
+                        target_urls = ep_links[:2]
+                        ref = final_u
+            except Exception:
+                pass
         out: list[dict[str, Any]] = []
-        for st in r.get("streams") or []:
-            if not st.get("isVerifiedVideo"):
+        for tu in target_urls:
+            try:
+                r = resolve_streams(tu, ref, max_depth=4)
+            except Exception:
                 continue
-            fname = (st.get("fileName") or "").lower()
-            if only_1080 and not (
-                "1080p" in fname
-                or "1080p" in str(srv.get("name") or "").lower()
-                or str(srv.get("quality") or "").lower() == "1080p"
-            ):
-                continue
-            if only_1080 and re.search(r"\b(2160p|4k|uhd|480p|720p)\b", fname, re.I) and "1080p" not in fname:
-                continue
-            if target_title and st.get("fileName"):
-                if _match_score(str(st.get("fileName") or ""), target_title, target_year, is_series=is_series) == 0:
+            for st in r.get("streams") or []:
+                if not st.get("isVerifiedVideo"):
                     continue
-            enriched = dict(st)
-            enriched["serverName"] = srv.get("name") or srv.get("source") or "Stream"
-            enriched["source"] = srv.get("source") or ""
-            enriched["siteId"] = sid
-            enriched["quality"] = "1080p" if ("1080p" in fname or str(srv.get("quality") or "").lower() == "1080p") else (srv.get("quality") or "")
-            enriched["tags"] = srv.get("tags") or []
-            out.append(enriched)
+                fname = (st.get("fileName") or "").lower()
+                if is_ep_query and not _matches_ep_file(fname):
+                    continue
+                if only_1080 and not (
+                    "1080p" in fname
+                    or "1080p" in str(srv.get("name") or "").lower()
+                    or str(srv.get("quality") or "").lower() == "1080p"
+                ):
+                    continue
+                if only_1080 and re.search(r"\b(2160p|4k|uhd|480p|720p)\b", fname, re.I) and "1080p" not in fname:
+                    continue
+                if target_title and st.get("fileName"):
+                    if _match_score(str(st.get("fileName") or ""), target_title, target_year, is_series=is_series) == 0:
+                        continue
+                enriched = dict(st)
+                enriched["serverName"] = srv.get("name") or srv.get("source") or "Stream"
+                enriched["source"] = srv.get("source") or ""
+                enriched["siteId"] = sid
+                enriched["quality"] = "1080p" if ("1080p" in fname or str(srv.get("quality") or "").lower() == "1080p") else (srv.get("quality") or "")
+                enriched["tags"] = srv.get("tags") or []
+                out.append(enriched)
+            if out:
+                break
         return out
 
     found: list[dict[str, Any]] = []
     if batch:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(batch))) as ex:
-            for chunk in ex.map(resolve_one, batch):
-                found.extend(chunk)
+        ex = concurrent.futures.ThreadPoolExecutor(max_workers=min(10, len(batch)))
+        futs = [ex.submit(resolve_one, srv) for srv in batch]
+        try:
+            for fut in concurrent.futures.as_completed(futs, timeout=max(4.0, float(deadline_sec))):
+                try:
+                    found.extend(fut.result() or [])
+                except Exception:
+                    pass
+        except concurrent.futures.TimeoutError:
+            pass
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
 
     # Deduplicate by (host, sizeLabel, fileName)
     dedup: list[dict[str, Any]] = []
@@ -3721,12 +3797,15 @@ def resolve_batch_working(
             seen_keys.add(k)
         dedup.append(item)
 
-    return {
+    res_out = {
         "streams": dedup,
         "checkedCount": len(batch),
         "totalCandidates": len(candidates),
         "skippedChallenge": skipped_challenge,
     }
+    if dedup:
+        cache.set(ck, res_out, 300)
+    return res_out
 
 
 # ---------------------------------------------------------------------------
@@ -3906,7 +3985,11 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                 target_title = str(body.get("title") or "").strip()
                 target_year = str(body.get("year") or "").strip() or None
                 is_series_req = bool(body.get("isSeries", False))
-                max_check = max(1, min(18, int(body.get("maxCheck", 12))))
+                raw_sn = body.get("season")
+                raw_ep = body.get("episode")
+                season_req = int(raw_sn) if raw_sn not in (None, "", 0, "0") else None
+                ep_req = int(raw_ep) if raw_ep not in (None, "", 0, "0") else None
+                max_check = max(1, min(14, int(body.get("maxCheck", 10))))
                 nm_servers = [
                     s for s in servers
                     if str(s.get("siteId") or "") == "netmirror"
@@ -3928,6 +4011,8 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                             target_title=target_title,
                             target_year=target_year,
                             is_series=is_series_req,
+                            season=season_req,
+                            episode=ep_req,
                         )
                         if other_servers
                         else {"streams": [], "checkedCount": 0, "totalCandidates": 0, "skippedChallenge": 0}
@@ -3945,6 +4030,8 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                         target_title=target_title,
                         target_year=target_year,
                         is_series=is_series_req,
+                        season=season_req,
+                        episode=ep_req,
                     )
                 )
             except Exception as e:
