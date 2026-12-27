@@ -4378,16 +4378,27 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
         # Route *.workers.dev directly through local Python proxy when needed (workers.dev blocks ffmpeg TLS with 403!)
         port = self.server.server_port
         local_proxy = f"http://127.0.0.1:{port}/api/proxy?{urllib.parse.urlencode({'url': target, 'referer': referer})}"
-        attempts: list[tuple[str, bool]] = (
+        base_attempts: list[tuple[str, bool]] = (
             [(local_proxy, False), (target, True)]
             if "workers.dev" in host_of(target)
             else [(target, True), (local_proxy, False)]
         )
+        # CDN storage such as Cloudflare R2 intermittently answers 429 to ffmpeg (Python's
+        # proxy usually passes), so alternate both paths with short backoff before giving up.
+        attempts: list[tuple[str, bool]] = []
+        for _ in range(4):
+            attempts.extend(base_attempts)
+        retry_started = time.time()
+        retry_budget = 35.0
 
         proc: subprocess.Popen | None = None
         first = b""
         try:
-            for input_url, use_hdrs in attempts:
+            for attempt_idx, (input_url, use_hdrs) in enumerate(attempts):
+                if attempt_idx > 0:
+                    if time.time() - retry_started > retry_budget:
+                        break
+                    time.sleep(min(0.35 + 0.25 * attempt_idx, 1.2))
                 cmd = _build_ffmpeg_cmd(input_url, use_hdrs)
                 p = subprocess.Popen(
                     cmd,
@@ -4402,7 +4413,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                     proc = p
                     first = chunk0
                     break
-                # Clean up failed attempt before trying loopback proxy fallback
+                # Clean up failed attempt before retrying on the other path
                 with _active_ffmpeg_lock:
                     _active_ffmpeg_procs.discard(p)
                 if p.poll() is None:
