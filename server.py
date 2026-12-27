@@ -2783,6 +2783,9 @@ def run_extractor(url: str, referer: str) -> tuple[list[tuple[str, str]], list[t
     if "pixeldrain" in h:
         pd = pixeldrain_direct(url)
         return ([(pd, f"https://{h}/")], []) if pd else ([], [])
+    # Link-protector pages (linkszilla etc.) wrap plain anchors to hubcloud/gdflix.
+    if "linkszilla" in h:
+        return _extract_generic_mirror(url, referer, is_vcloud=False)
     # GDFlix / Filepress hosts (including gd.kmhd.me) before the KMHD unlocker.
     if any(k in h for k in ("gdflix", "filepress", "filebee", "fpgo", "gdtot", "nexdrive", "mdrive", "hblinks", "moviesdrives")) or (h.startswith("gd.") and "kmhd" in h) or h.startswith("graph."):
         return _extract_generic_mirror(url, referer, is_vcloud=False)
@@ -2812,7 +2815,7 @@ def _can_follow(url: str) -> bool:
             "graph.", "greenmotors", "hubcloud", "hubdrive", "hubcdn", "gamerxyt",
             "vcloud", "v-cloud", "vdrive", "v-drive", "gdflix", "filepress", "fpgo",
             "gdtot", "nexdrive", "fast-dl", "fastdl", "fastserver", "fastcdn-dl",
-            "speed-dl", "workers.dev", "pages.dev", "r2.dev", "r2.cloudflarestorage.com",
+            "speed-dl", "linkszilla", "workers.dev", "pages.dev", "r2.dev", "r2.cloudflarestorage.com",
             "pixeldrain",
         )
     )
@@ -3370,8 +3373,8 @@ def find_best_working_stream(
         year = meta.get("year")
         is_target_series = is_ep_query or meta.get("mediaType") == "series"
         sites = load_sites()
-        order = {"netmirror": 0, "movies4u": 1, "moviesdrive": 2, "4khdhub": 3, "extramovies": 4, "hdhub4u": 5, "katmoviehd": 6, "vegamovies": 7} if is_ep_query else {"netmirror": 0, "moviesdrive": 1, "4khdhub": 2, "movies4u": 3, "extramovies": 4, "hdhub4u": 5, "katmoviehd": 6, "vegamovies": 7}
-        sites.sort(key=lambda s: order.get(s["id"], 9))
+        order = {"netmirror": 0, "movies4u": 1, "moviesdrive": 2, "4khdhub": 3, "extramovies": 4, "hdhub4u": 5, "katmoviehd": 6, "vegamovies": 7, "mkvhub": 8, "moviesflixmax": 9} if is_ep_query else {"netmirror": 0, "moviesdrive": 1, "4khdhub": 2, "movies4u": 3, "extramovies": 4, "hdhub4u": 5, "katmoviehd": 6, "vegamovies": 7, "mkvhub": 8, "moviesflixmax": 9}
+        sites.sort(key=lambda s: order.get(s["id"], 10))
 
         def race_site(site: dict[str, Any]) -> dict[str, Any] | None:
             y_first = (YEAR_RX.findall(str(year or "")) or [""])[0]
