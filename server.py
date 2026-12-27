@@ -4232,7 +4232,7 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
         referer = (qs.get("referer") or [""])[0]
         if not target or not _is_safe_proxy_target(target):
             return self._send_json({"error": "Invalid or disallowed proxy target"}, 400)
-        headers = {"User-Agent": DEFAULT_UA}
+        headers = {"User-Agent": DEFAULT_UA, "Accept-Encoding": "identity"}
         if referer:
             headers["Referer"] = referer
         rng = self.headers.get("Range")
