@@ -11,3 +11,5 @@ services:
         value: 0.0.0.0
       - key: PORT
         value: "3000"
+      - key: ADMIN_KEY
+        value: "timo-admin-6767"
