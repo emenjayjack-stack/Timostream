@@ -4599,15 +4599,22 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                 else:
                     ct = mimetypes.guess_type(low_p)[0] or ct or "application/octet-stream"
             self.send_header("Content-Type", ct)
+            has_content_length = False
             for h in ("Content-Length", "Content-Range", "Accept-Ranges"):
                 val = upstream.headers.get(h)
                 if val:
+                    if h == "Content-Length":
+                        has_content_length = True
                     self.send_header(h, val)
             if not upstream.headers.get("Accept-Ranges"):
                 self.send_header("Accept-Ranges", "bytes")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-TimoStream-Proxy-Mode", mode_label if use_parallel else ("1x-direct" if target_threads <= 1 else "1x-small"))
+            if not has_content_length:
+                # Without Content-Length on HTTP/1.1, clients wait forever unless Connection: close signals EOF.
+                self.send_header("Connection", "close")
+                self.close_connection = True
             self.end_headers()
 
             if not use_parallel:
