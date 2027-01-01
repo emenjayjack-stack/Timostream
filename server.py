@@ -2602,13 +2602,61 @@ def _extract_greenmotors(url: str, referer: str) -> tuple[list[tuple[str, str]],
 
 
 def _extract_fastdl(url: str, referer: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-    txt, final_url, st = fetch_text(url, referer, timeout=10)
+    sess = make_session(4)
+    txt, final_url, st = fetch_text(url, referer, timeout=10, session=sess)
     if st >= 400:
         return [], []
     gm = re.search(r"""https://video-downloads\.googleusercontent\.com/[^\s"'<>]+""", txt)
     if gm:
         return [(gm.group(0).replace("&amp;", "&"), final_url)], []
     doc = parse_dom(txt)
+
+    # New fast-dl.in flow: #r2-panel[data-api="/dl/view.php?..."] -> POST &event=visit, GET &event=list
+    api_el = doc.select_first("#r2-panel[data-api], [data-api*='view.php']")
+    raw_api = html_mod.unescape(api_el.attr("data-api").strip()) if api_el else ""
+    if raw_api:
+        api_url = resolve_url(final_url, raw_api)
+        origin = origin_of(api_url)
+        try:
+            sess.post(
+                f"{api_url}&event=visit",
+                headers={
+                    "User-Agent": DEFAULT_UA,
+                    "Referer": final_url,
+                    "Origin": origin,
+                },
+                timeout=8,
+            )
+        except Exception:
+            pass
+        for attempt in range(3):
+            if attempt > 0:
+                time.sleep(2.0)
+            try:
+                jtxt, _, jst = fetch_text(f"{api_url}&event=list", final_url, timeout=8, session=sess)
+                if jst >= 400 or not jtxt:
+                    continue
+                data = json.loads(jtxt)
+                html_frag = str(data.get("html") or "")
+                if not html_frag.strip():
+                    continue
+                fdoc = parse_dom(html_frag)
+                direct: list[tuple[str, str]] = []
+                nxt: list[tuple[str, str]] = []
+                for a in fdoc.select("a[href]"):
+                    href = sanitize_url(resolve_url(final_url, a.attr("href").strip()))
+                    if not href.startswith("http") or is_junk(href):
+                        continue
+                    if is_direct_video(href) or "pixeldrain" in host_of(href):
+                        direct.append((href, final_url))
+                    else:
+                        nxt.append((href, final_url))
+                if direct or nxt:
+                    return direct, nxt
+            except Exception:
+                continue
+
+    # Legacy fast-dl flow: #r2-panel[data-endpoint="/dl/dl.php?..."] -> GET &prepare=1
     ep_el = doc.select_first("#r2-panel[data-endpoint], [data-endpoint*='dl.php']")
     raw_ep = ep_el.attr("data-endpoint").replace("&amp;", "&").strip() if ep_el else ""
     if not raw_ep:
@@ -2619,7 +2667,7 @@ def _extract_fastdl(url: str, referer: str) -> tuple[list[tuple[str, str]], list
         return [], []
     sep = "&" if "?" in endpoint else "?"
     api_url = f"{endpoint}{sep}prepare=1&hash={secrets.token_hex(12)}&cfs={secrets.token_hex(8)}"
-    jtxt, _, jst = fetch_text(api_url, final_url, timeout=10)
+    jtxt, _, jst = fetch_text(api_url, final_url, timeout=10, session=sess)
     if jst >= 400:
         return [], []
     root = json.loads(jtxt)
