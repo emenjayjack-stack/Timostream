@@ -3852,6 +3852,184 @@ def _is_safe_proxy_target(url: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# StreamBoost-style Adaptive Proxy (per-host learning, 512 KB chunks, 1x fallback)
+# ---------------------------------------------------------------------------
+
+ADAPTIVE_CHUNK_BYTES = 512 * 1024  # 512 KB bounded chunks (safe for 512 MB Render containers)
+ADAPTIVE_INITIAL_THREADS = 2
+ADAPTIVE_MAX_THREADS = 4
+ADAPTIVE_CLEAN_TO_RAMP = 4
+ADAPTIVE_COOLDOWN_SEC = 120.0
+ADAPTIVE_CHUNK_TIMEOUT = 10.0
+ADAPTIVE_MIN_PARALLEL_BYTES = 1024 * 1024  # Skip parallel overhead for <= 1 MB header/moov reads
+
+
+@dataclass
+class _AdaptiveHostProfile:
+    current_threads: int = ADAPTIVE_INITIAL_THREADS
+    clean_chunks: int = 0
+    rate_limit_hits: int = 0
+    cooldown_until: float = 0.0
+    range_unsupported: bool = False
+    last_code: int = 0
+
+
+def _proxy_host_of(url: str) -> str:
+    try:
+        return (urllib.parse.urlparse(url).hostname or "unknown").lower()
+    except Exception:
+        return "unknown"
+
+
+def _is_rate_limited_cdn_host(host: str) -> bool:
+    return (
+        "r2.cloudflarestorage.com" in host
+        or host.endswith(".workers.dev")
+        or host.endswith(".r2.dev")
+        or "cloudflare" in host
+        or "pixeldrain" in host
+    )
+
+
+class AdaptiveProxyManager:
+    """Per-host adaptive HTTP Range chunker with 429/503/403 cooldown and 1x fallback."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._profiles: dict[str, _AdaptiveHostProfile] = {}
+        self._executor = concurrent.futures.ThreadPoolExecutor(
+            max_workers=12, thread_name_prefix="timo-apx"
+        )
+
+    def _get(self, host: str) -> _AdaptiveHostProfile:
+        with self._lock:
+            prof = self._profiles.get(host)
+            if prof is None:
+                init = 1 if _is_rate_limited_cdn_host(host) else ADAPTIVE_INITIAL_THREADS
+                prof = _AdaptiveHostProfile(current_threads=init)
+                self._profiles[host] = prof
+            return prof
+
+    def mode_for(self, url: str) -> tuple[str, int]:
+        host = _proxy_host_of(url)
+        if _is_rate_limited_cdn_host(host):
+            return ("1x-safe", 1)
+        prof = self._get(host)
+        now = time.time()
+        if prof.range_unsupported:
+            return ("1x-passthrough", 1)
+        if prof.cooldown_until > now:
+            return ("1x-cooldown", 1)
+        t = max(1, min(ADAPTIVE_MAX_THREADS, prof.current_threads))
+        return (f"{t}x/{ADAPTIVE_CHUNK_BYTES // 1024}KB", t)
+
+    def record_clean(self, host: str) -> None:
+        if _is_rate_limited_cdn_host(host):
+            return
+        with self._lock:
+            prof = self._profiles.get(host)
+            if not prof or prof.cooldown_until > time.time():
+                return
+            prof.clean_chunks += 1
+            if prof.clean_chunks >= ADAPTIVE_CLEAN_TO_RAMP and prof.current_threads < ADAPTIVE_MAX_THREADS:
+                prof.clean_chunks = 0
+                prof.current_threads += 1
+
+    def record_rate_limit(self, host: str, code: int) -> None:
+        with self._lock:
+            prof = self._profiles.setdefault(host, _AdaptiveHostProfile(current_threads=1))
+            prof.last_code = code
+            prof.rate_limit_hits += 1
+            prof.clean_chunks = 0
+            prof.current_threads = 1
+            prof.cooldown_until = time.time() + ADAPTIVE_COOLDOWN_SEC
+
+    def record_stall(self, host: str) -> None:
+        with self._lock:
+            prof = self._profiles.get(host)
+            if not prof:
+                return
+            prof.clean_chunks = 0
+            if prof.current_threads > 1:
+                prof.current_threads = max(1, prof.current_threads // 2)
+
+    def mark_range_unsupported(self, host: str) -> None:
+        with self._lock:
+            prof = self._profiles.setdefault(host, _AdaptiveHostProfile(current_threads=1))
+            prof.range_unsupported = True
+            prof.current_threads = 1
+
+    def fetch_chunk(self, url: str, base_headers: dict[str, str], start: int, end: int) -> tuple[str, bytes | int]:
+        """Returns ('ok', bytes) | ('fallback', code) | ('fatal', code)."""
+        host = _proxy_host_of(url)
+        expected = end - start + 1
+        for attempt in range(2):
+            hdr = dict(base_headers)
+            hdr["Range"] = f"bytes={start}-{end}"
+            resp = None
+            try:
+                resp = http_pool.get(
+                    url,
+                    headers=hdr,
+                    stream=True,
+                    timeout=(6, ADAPTIVE_CHUNK_TIMEOUT),
+                    allow_redirects=True,
+                )
+                code = resp.status_code
+                if code in (429, 503):
+                    self.record_rate_limit(host, code)
+                    return ("fallback", code)
+                if code in (401, 403, 404, 410):
+                    # Mid-stream 403 after byte > 0 triggers 1x cooldown instead of killing mirror
+                    if code == 403 and start > 0:
+                        self.record_rate_limit(host, code)
+                        return ("fallback", code)
+                    return ("fatal", code)
+                if code not in (200, 206):
+                    if attempt == 1:
+                        return ("fallback", code)
+                    continue
+                if code == 200 and start > 0:
+                    self.mark_range_unsupported(host)
+                    return ("fallback", code)
+                buf = bytearray()
+                for part in resp.iter_content(chunk_size=65536):
+                    if part:
+                        buf.extend(part)
+                if len(buf) >= expected or code == 200:
+                    if len(buf) > expected and code == 200:
+                        return ("ok", bytes(buf[:expected]))
+                    return ("ok", bytes(buf))
+                self.record_stall(host)
+            except Exception:
+                self.record_stall(host)
+                if attempt == 1:
+                    return ("fallback", 0)
+            finally:
+                if resp is not None:
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+        return ("fallback", 0)
+
+
+adaptive_proxy = AdaptiveProxyManager()
+
+
+def _parse_content_range(cr: str | None) -> tuple[int, int, int] | None:
+    """Parse 'bytes start-end/total' -> (start, end, total)."""
+    if not cr or not cr.lower().startswith("bytes "):
+        return None
+    try:
+        span, total_s = cr[6:].strip().split("/", 1)
+        s_s, e_s = span.split("-", 1)
+        return (int(s_s.strip()), int(e_s.strip()), int(total_s.strip()))
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------------
 # HTTP Request Handler
 # ---------------------------------------------------------------------------
 
@@ -4359,16 +4537,52 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
         referer = (qs.get("referer") or [""])[0]
         if not target or not _is_safe_proxy_target(target):
             return self._send_json({"error": "Invalid or disallowed proxy target"}, 400)
-        headers = {"User-Agent": DEFAULT_UA, "Accept-Encoding": "identity"}
+        host = _proxy_host_of(target)
+        base_headers = {"User-Agent": DEFAULT_UA, "Accept-Encoding": "identity"}
         if referer:
-            headers["Referer"] = referer
+            base_headers["Referer"] = referer
+        headers = dict(base_headers)
         rng = self.headers.get("Range")
         if rng:
             headers["Range"] = rng
+        mode_label, target_threads = adaptive_proxy.mode_for(target)
         try:
-            upstream = http_pool.get(target, headers=headers, stream=True, timeout=15, allow_redirects=True)
+            upstream = http_pool.get(
+                target,
+                headers=headers,
+                stream=True,
+                timeout=(8, 25),
+                allow_redirects=True,
+            )
         except Exception as e:
             return self._send_json({"error": str(e)}, 502)
+
+        if upstream.status_code in (429, 503):
+            adaptive_proxy.record_rate_limit(host, upstream.status_code)
+
+        cr = _parse_content_range(upstream.headers.get("Content-Range"))
+        accept_ranges = (upstream.headers.get("Accept-Ranges") or "").lower()
+        cl_raw = upstream.headers.get("Content-Length")
+        cl_val = int(cl_raw) if (cl_raw and cl_raw.isdigit()) else 0
+        if rng and upstream.status_code == 200:
+            adaptive_proxy.mark_range_unsupported(host)
+            mode_label, target_threads = ("1x-passthrough", 1)
+
+        # Decide whether we can prefetch upcoming 512 KB chunks in parallel after the zero-wait first chunk.
+        can_parallel = (
+            target_threads > 1
+            and upstream.status_code in (200, 206)
+            and (upstream.status_code == 206 or "bytes" in accept_ranges)
+        )
+        if cr:
+            stream_start, stream_end, _ = cr
+        elif cl_val > 0:
+            stream_start, stream_end = (0, cl_val - 1)
+        else:
+            stream_start, stream_end = (0, -1)
+        span_len = (stream_end - stream_start + 1) if stream_end >= stream_start else 0
+        use_parallel = can_parallel and span_len > ADAPTIVE_MIN_PARALLEL_BYTES
+
         try:
             self.send_response(upstream.status_code)
             ct = upstream.headers.get("Content-Type")
@@ -4393,16 +4607,130 @@ class TimoStreamHandler(SimpleHTTPRequestHandler):
                 self.send_header("Accept-Ranges", "bytes")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-TimoStream-Proxy-Mode", mode_label if use_parallel else ("1x-direct" if target_threads <= 1 else "1x-small"))
             self.end_headers()
-            for chunk in upstream.iter_content(chunk_size=16384):
-                if not chunk:
-                    continue
-                self.wfile.write(chunk)
-            self.wfile.flush()
+
+            if not use_parallel:
+                # 1x direct streaming (64 KB reads) — minimal syscall overhead, zero buffering lag.
+                for chunk in upstream.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    self.wfile.write(chunk)
+                self.wfile.flush()
+                return
+
+            # Zero-wait first chunk: stream the initial 512 KB straight from the already-open upstream
+            # socket so Safari/Chrome/VLC gets the MKV/MP4 header immediately, while worker threads
+            # prefetch the upcoming chunks in parallel!
+            first_end = min(stream_start + ADAPTIVE_CHUNK_BYTES - 1, stream_end)
+            first_target = first_end - stream_start + 1
+            next_start = first_end + 1
+            window: list[concurrent.futures.Future] = []
+
+            def _submit_next() -> bool:
+                nonlocal next_start
+                if next_start > stream_end:
+                    return False
+                cs = next_start
+                ce = min(cs + ADAPTIVE_CHUNK_BYTES - 1, stream_end)
+                next_start = ce + 1
+                window.append(
+                    adaptive_proxy._executor.submit(
+                        adaptive_proxy.fetch_chunk, target, base_headers, cs, ce
+                    )
+                )
+                return True
+
+            # Start prefetching immediately in parallel while streaming byte 0..first_end!
+            for _ in range(target_threads):
+                if not _submit_next():
+                    break
+
+            sent = 0
+            try:
+                for chunk in upstream.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    remaining = first_target - sent
+                    if remaining <= 0:
+                        break
+                    if len(chunk) > remaining:
+                        self.wfile.write(chunk[:remaining])
+                        sent += remaining
+                        break
+                    self.wfile.write(chunk)
+                    sent += len(chunk)
+                self.wfile.flush()
+            finally:
+                try:
+                    upstream.close()
+                except Exception:
+                    pass
+                upstream = None
+
+            if sent < first_target:
+                # Upstream closed early before first chunk finished; cancel prefetches and stop cleanly.
+                for f in window:
+                    f.cancel()
+                return
+
+            next_byte = first_end + 1
+            fallback_1x = False
+            while window:
+                fut = window.pop(0)
+                if not fallback_1x:
+                    _submit_next()
+                try:
+                    status, payload = fut.result(timeout=ADAPTIVE_CHUNK_TIMEOUT + 4.0)
+                except Exception:
+                    adaptive_proxy.record_stall(host)
+                    status, payload = ("fallback", 0)
+                if status == "ok" and isinstance(payload, (bytes, bytearray)):
+                    self.wfile.write(payload)
+                    self.wfile.flush()
+                    next_byte += len(payload)
+                    adaptive_proxy.record_clean(host)
+                elif status == "fallback":
+                    fallback_1x = True
+                    break
+                else:
+                    # Fatal non-retryable upstream error
+                    for f in window:
+                        f.cancel()
+                    return
+
+            # Cancel any remaining queued futures before seamless 1x fallback resume.
+            for f in window:
+                f.cancel()
+
+            if fallback_1x and next_byte <= stream_end:
+                fb_headers = dict(base_headers)
+                fb_headers["Range"] = f"bytes={next_byte}-{stream_end}"
+                fb_resp = None
+                try:
+                    fb_resp = http_pool.get(
+                        target, headers=fb_headers, stream=True, timeout=(8, 25), allow_redirects=True
+                    )
+                    if fb_resp.status_code in (200, 206):
+                        for chunk in fb_resp.iter_content(chunk_size=65536):
+                            if not chunk:
+                                continue
+                            self.wfile.write(chunk)
+                        self.wfile.flush()
+                finally:
+                    if fb_resp is not None:
+                        try:
+                            fb_resp.close()
+                        except Exception:
+                            pass
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         finally:
-            upstream.close()
+            if upstream is not None:
+                try:
+                    upstream.close()
+                except Exception:
+                    pass
 
     def _handle_ffmpeg_stream(self, qs: dict[str, list[str]]) -> None:
         if not FFMPEG_BIN:
